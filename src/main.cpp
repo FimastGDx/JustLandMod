@@ -5,6 +5,11 @@
 using namespace geode::prelude;
 
 #include <SimpleIni.h>
+#include <filesystem>
+#include <set>
+#include <string_view>
+#include <system_error>
+#include "LevelSync.hpp"
 
 #define fileExists fileExistsInSearchPaths
 #define SETTING(type, key_name) Mod::get()->getSettingValue<type>(key_name)
@@ -17,6 +22,10 @@ bool isDevAccountLoggedIn() {
 }
 bool isDevModeActive() {
     return Mod::get()->getSettingValue<bool>("dev-mode") && isDevAccountLoggedIn();
+}
+// Main levels are read from the local config in dev mode, or from the server package once it is installed.
+bool isLevelsActive() {
+    return isDevModeActive() || LevelSync::packageInstalled();
 }
 
 std::string escDEC(std::string str) {
@@ -36,12 +45,26 @@ $execute{
     }) CCFileUtils::get()->addPriorityPath(path.c_str());
 };
 
+// Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
+#include <Geode/modify/MenuLayer.hpp>
+class $modify(JLMenuLayer, MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        static bool started = false;
+        if (!started && !isDevModeActive()) {
+            started = true;
+            queueInMainThread([] { LevelSync::startSync(); });
+        }
+        return true;
+    }
+};
+
 #ifndef EXCLUDE_MLC_LEVELS_MODIFICATION
 
 #include <Geode/modify/LocalLevelManager.hpp>
 class $modify(MLE_LocalLevelManager, LocalLevelManager) {
     std::string getMainLevelString(int id) {
-        if (!isDevModeActive()) return LocalLevelManager::getMainLevelString(id);
+        if (!isLevelsActive()) return LocalLevelManager::getMainLevelString(id);
         //log::debug("{}({})", __FUNCTION__, id);
 
         auto filename = "levels/" + utils::numToString(id) + ".string.txt";
@@ -79,7 +102,7 @@ class $modify(MLE_LocalLevelManager, LocalLevelManager) {
 class $modify(MLE_LevelTools, LevelTools) {
     inline static GJGameLevel* DefaultLevel = nullptr;
     static GJGameLevel* getLevel(int levelID, bool dontGetLevelString) {
-        if (!isDevModeActive()) return LevelTools::getLevel(levelID, dontGetLevelString);
+        if (!isLevelsActive()) return LevelTools::getLevel(levelID, dontGetLevelString);
         //log::debug("{}({}, {})", __FUNCTION__, levelID, dontGetLevelString);
 
         auto level = DefaultLevel ? DefaultLevel : LevelTools::getLevel(levelID, dontGetLevelString);
@@ -165,7 +188,7 @@ class $modify(MLE_LevelTools, LevelTools) {
         if (!(Ini.KeyExists("GJGameLevel", "m_sfxIDs"))) Ini.SetValue(
             "GJGameLevel", "m_sfxIDs", escENC(level->m_sfxIDs.c_str()).c_str(), "; List of SFX IDs"
         );
-        else level->m_songIDs = escDEC(Ini.GetValue("GJGameLevel", "m_sfxIDs")).c_str();
+        else level->m_sfxIDs = escDEC(Ini.GetValue("GJGameLevel", "m_sfxIDs")).c_str();
 
         //m_twoPlayerMode
         if (!(Ini.KeyExists("GJGameLevel", "m_twoPlayerMode"))) Ini.SetBoolValue(
@@ -193,7 +216,7 @@ class $modify(MLE_LevelTools, LevelTools) {
         return level;
     };
     static bool verifyLevelIntegrity(std::string p0, int p1) {
-        if (!isDevModeActive()) return LevelTools::verifyLevelIntegrity(p0, p1);
+        if (!isLevelsActive()) return LevelTools::verifyLevelIntegrity(p0, p1);
         return true;
     }
     static std::string getAudioFileName(int p0) {
@@ -279,7 +302,7 @@ inline std::vector<int> parseListingIDs(std::string list) {
 #include <Geode/modify/BoomScrollLayer.hpp>
 class $modify(BoomScrollLayerLevelSelectExt, BoomScrollLayer) {
     static BoomScrollLayer* create(cocos2d::CCArray * pages, int unk1, bool unk2, cocos2d::CCArray * unk3, DynamicScrollDelegate * delegate) {
-        if (delegate and unk3 and isDevModeActive()) {
+        if (delegate and unk3 and isLevelsActive()) {
             if (auto layer = exact_cast<LevelSelectLayer*>(delegate)) { //is created for LevelSelectLayer
                 auto file = "levels/_list.txt";
                 CCFileUtils::get()->m_fullPathCache.erase(file);
@@ -341,7 +364,7 @@ class $modify(MLE_LevelSelectExt, LevelSelectLayer) {
         }
     }
     bool init(int instpage) {
-        if (!isDevModeActive()) return LevelSelectLayer::init(instpage);
+        if (!isLevelsActive()) return LevelSelectLayer::init(instpage);
         if (instpage + 1 == LastPlayedPageLevelID) instpage = LastPlayedPage;
         if (ForceNextTo) { instpage = ForceNextTo; ForceNextTo = 0; }
         return LevelSelectLayer::init(instpage);
@@ -353,7 +376,7 @@ class $modify(MLE_LevelPageExt, LevelPage) {
     void updateDynamicPage(GJGameLevel * pLevel) { //dynamic page update function is hell
         Ref level = pLevel;
         LevelPage::updateDynamicPage(level);
-        if (!isDevModeActive()) return;
+        if (!isLevelsActive()) return;
         if (auto difficultySprite = m_difficultySprite) {
             auto diffID = static_cast<int>(level->m_difficulty);
 
@@ -663,8 +686,134 @@ void openListingEditor() {
         nullptr
     )));
 }
+// Builds the levels package: everything in levels/, songs/, sfx/, plus the song and sfx files
+// referenced by the levels (by ID). The main track is not included: it is uploaded manually.
+// Returns the referenced files that were not found locally.
+Result<std::vector<std::string>> buildLevelsZip(asp::fs::Path const& out) {
+    auto config = Mod::get()->getConfigDir();
+    auto configStr = config.string();
+
+    std::vector<std::string> missing;
+    std::set<std::string> added;
+    std::set<int> songIDs;
+    std::set<int> sfxIDs;
+
+    GEODE_UNWRAP_INTO(auto zip, file::Zip::create(out));
+
+    for (auto dirName : { "levels", "songs", "sfx" }) {
+        auto dir = config / dirName;
+        if (!dir.isDir()) continue;
+        GEODE_UNWRAP_INTO(auto paths, file::readDirectory(dir, true));
+        for (auto const& path : paths) {
+            if (path.isDir()) continue;
+            auto name = path.string();
+            auto entry = name.substr(configStr.size() + 1);
+            GEODE_UNWRAP_INTO(auto data, file::readBinary(path));
+            GEODE_UNWRAP(zip.add(entry, data));
+            added.insert(entry);
+
+            if (std::string_view(name).ends_with(".object.ini")) {
+                CSimpleIni ini;
+                ini.LoadFile(name.c_str());
+                auto collect = [&ini](char const* key, std::set<int>& ids) {
+                    auto raw = ini.GetValue("GJGameLevel", key, "");
+                    if (!raw || !*raw) return;
+                    for (auto id : string::split(escDEC(raw), ",")) {
+                        auto n = utils::numFromString<int>(id).unwrapOr(0);
+                        if (n > 0) ids.insert(n);
+                    }
+                };
+                collect("m_songIDs", songIDs);
+                collect("m_sfxIDs", sfxIDs);
+            }
+        }
+    }
+
+    auto addReferenced = [&](std::string const& entry, std::string const& source) -> Result<> {
+        if (added.contains(entry)) return Ok();
+        std::error_code ec;
+        if (source.empty() || !std::filesystem::is_regular_file(source, ec)) {
+            missing.push_back(entry);
+            return Ok();
+        }
+        GEODE_UNWRAP_INTO(auto data, file::readBinary(source));
+        GEODE_UNWRAP(zip.add(entry, data));
+        added.insert(entry);
+        return Ok();
+    };
+
+    for (auto id : songIDs) {
+        auto source = MusicDownloadManager::sharedState()->pathForSong(id);
+        auto ext = std::filesystem::path(source).extension().string();
+        GEODE_UNWRAP(addReferenced(fmt::format("songs/{}{}", id, ext), source));
+    }
+    for (auto id : sfxIDs) {
+        auto source = MusicDownloadManager::sharedState()->pathForSFX(id);
+        auto ext = std::filesystem::path(source).extension().string();
+        GEODE_UNWRAP(addReferenced(fmt::format("sfx/{}{}", id, ext), source));
+    }
+
+    return Ok(missing);
+}
+
+void exportLevelsZip() {
+    auto out = Mod::get()->getSaveDir() / "justland-levels.zip";
+    (void)asp::fs::remove(out);
+
+    auto result = buildLevelsZip(out);
+    if (result.isErr()) {
+        (void)asp::fs::remove(out);
+        FLAlertLayer::create("Export .zip", fmt::format("Export failed:\n{}", result.unwrapErr()), "OK")->show();
+        return;
+    }
+
+    auto missing = result.unwrap();
+    auto text = fmt::format("Saved to:\n{}", out.string());
+    if (!missing.empty()) {
+        text += fmt::format("\n\nNot found in local saves ({}):", missing.size());
+        for (auto const& entry : missing) text += "\n" + entry;
+    }
+    FLAlertLayer::create("Export .zip", text, "OK")->show();
+}
+
+void exitDevMode() {
+    Mod::get()->setSavedValue<bool>("dev-mode", false);
+    // the server package is downloaded again on the next launch
+    LevelSync::clearIndex();
+    FLAlertLayer::create(
+        "Dev mode",
+        "Dev mode is off. Main levels will be downloaded from the server on the next launch.",
+        "OK"
+    )->show();
+}
+
+void openDevMore() {
+    createQuickPopup(
+        "Dev settings",
+        "Export the level package or leave dev mode.",
+        "Exit dev mode", "Export .zip",
+        [](void*, bool export_) {
+            if (export_) exportLevelsZip();
+            else exitDevMode();
+        }
+    );
+}
+
+void openDevSettings() {
+    createQuickPopup(
+        "Dev settings",
+        "Edit the main level list or open more dev tools.",
+        "Level list", "More",
+        [](void*, bool more) {
+            if (more) openDevMore();
+            else openListingEditor();
+        }
+    );
+}
+
 $on_mod(Loaded) {
     listenForSettingChanges<bool>("dev-mode", [](bool enabled) {
+        if (!enabled) LevelSync::clearIndex();
         // the setting can't be turned on without the FimastGD GDPS login: revert it
         if (enabled && !isDevAccountLoggedIn()) {
             Mod::get()->setSavedValue<bool>("dev-mode", false);
@@ -685,7 +834,7 @@ $on_mod(Loaded) {
                     settings->setSprite(a);
                     settings->setEnabled(true);
                     CCMenuItemExt::assignCallback<CCMenuItemSpriteExtra>(
-                        settings, [popup](CCMenuItemSpriteExtra*) { openListingEditor(); }
+                        settings, [popup](CCMenuItemSpriteExtra*) { openDevSettings(); }
                     );
                 }
             }
@@ -746,7 +895,7 @@ class $modify(MLE_GameObjectExt, GameObject) {
     ) {
         auto rtn = GameObject::objectFromVector(p0, p1, p2, p3);
         if (!rtn) return rtn;
-        if (!isDevModeActive()) return rtn;
+        if (!isLevelsActive()) return rtn;
         if (auto editor = typeinfo_cast<LevelEditorLayer*>(p2)) {
             if (rtn) if (rtn->m_objectID == 142) {
                 rtn->setUserObject("org-"_spr + std::string("m_objectID"), valTagContainerObj(rtn->m_objectID));
