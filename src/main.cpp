@@ -227,6 +227,17 @@ class $modify(MLE_LevelTools, LevelTools) {
     };
 };
 
+// On-screen line about a song lookup, shown once per track ID per launch.
+void notifySongLookup(int id, bool loading, bool found, std::string const& expected) {
+    static std::set<int> shown;
+    if (!shown.insert(id).second) return;
+    auto text = fmt::format(
+        "Track {}: {}\nexpected: {}\nloading layer: {}",
+        id, found ? "file found" : "file missing", expected, loading ? "yes" : "no"
+    );
+    queueInMainThread([text] { Notification::create(text, NotificationIcon::Warning)->show(); });
+}
+
 #include <Geode/modify/MusicDownloadManager.hpp>
 class $modify(MLE_MusicDownloadManager, MusicDownloadManager) {
     std::string pathForSFX(int id) {
@@ -242,16 +253,24 @@ class $modify(MLE_MusicDownloadManager, MusicDownloadManager) {
     };
     std::string pathForSong(int id) {
         //log::debug("{}:{}({})", __func__, __LINE__, id);
-        if (auto sc = CCScene::get())
-            if (sc->getChildByType<LoadingLayer>(0))
-                return MusicDownloadManager::pathForSong(id);
         std::filesystem::path ref = MusicDownloadManager::pathForSong(id).c_str();
-        if (auto as = fmt::format("songs/{}{}", id, ref.extension()); fileExists(as.c_str())) {
-            return CCFileUtils::get()->fullPathForFilename(as.c_str(), 0);
+        auto expected = fmt::format("songs/{}{}", id, ref.extension().string());
+        bool loading = false;
+        if (auto sc = CCScene::get())
+            if (sc->getChildByType<LoadingLayer>(0)) loading = true;
+
+        std::string found;
+        if (!loading) {
+            if (fileExists(expected.c_str())) {
+                found = expected;
+            }
+            else if (auto as = fmt::format("song.{}{}", id, ref.extension().string()); fileExists(as.c_str())) {
+                found = as;
+            }
         }
-        if (auto as = fmt::format("song.{}{}", id, ref.extension()); fileExists(as.c_str())) {
-            return CCFileUtils::get()->fullPathForFilename(as.c_str(), 0);
-        }
+
+        notifySongLookup(id, loading, !found.empty(), expected);
+        if (!found.empty()) return CCFileUtils::get()->fullPathForFilename(found.c_str(), 0);
         return MusicDownloadManager::pathForSong(id);
     }
 };
