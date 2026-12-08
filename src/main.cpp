@@ -174,9 +174,9 @@ class $modify(MLE_LevelTools, LevelTools) {
 
         //m_songID
         if (!(Ini.KeyExists("GJGameLevel", "m_songID"))) Ini.SetLongValue(
-            "GJGameLevel", "m_songID", level->m_audioTrack, "; Song ID"
+            "GJGameLevel", "m_songID", level->m_songID, "; Song ID"
         );
-        else level->m_audioTrack = Ini.GetLongValue("GJGameLevel", "m_songID");
+        else level->m_songID = Ini.GetLongValue("GJGameLevel", "m_songID");
 
         //m_songIDs
         if (!(Ini.KeyExists("GJGameLevel", "m_songIDs"))) Ini.SetValue(
@@ -535,10 +535,10 @@ class $modify(MLE_EditorUI, EditorUI) {
         m_starsINP->getChildByType<SimpleTextArea>()->setAnchorPoint({ 0.f, 0.3f });
         m_starsINP->setFilter("0123456789");
         popup->m_buttonMenu->addChild(m_starsINP);
-        //m_audioTrack
+        //m_songID (custom track)
         auto m_audioTrackINP = TextInput::create(180.f, "");
-        m_audioTrackINP->setCallback([level](auto& str) { level->m_audioTrack = utils::numFromString<int>(str).unwrapOr(level->m_audioTrack); });
-        m_audioTrackINP->setString(utils::numToString(level->m_audioTrack).c_str());
+        m_audioTrackINP->setCallback([level](auto& str) { level->m_songID = utils::numFromString<int>(str).unwrapOr(level->m_songID); });
+        m_audioTrackINP->setString(utils::numToString(level->m_songID).c_str());
         m_audioTrackINP->setPosition({ 58.000f, 56.000f });
         m_audioTrackINP->addChild(SimpleTextArea::create("Track:\n \n \n ", "bigFont.fnt", 0.5f, 180.f), 0, 100);
         m_audioTrackINP->getChildByType<SimpleTextArea>()->setAnchorPoint({ 0.f, 0.3f });
