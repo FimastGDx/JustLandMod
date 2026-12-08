@@ -6,11 +6,18 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <filesystem>
+#include <system_error>
 #include <thread>
 
 using namespace geode::prelude;
 
 namespace {
+    void removePath(asp::fs::Path const& path) {
+        std::error_code ec;
+        std::filesystem::remove(path.string(), ec);
+    }
+
     constexpr auto INDEX_URL = "https://cdn.justland.fun/geode/justlandmod/levels/indexCode.txt";
     constexpr auto PACKAGE_BASE_URL = "https://cdn.justland.fun/geode/justlandmod/levels/";
     constexpr auto SAVED_INDEX_KEY = "levels-index";
@@ -53,10 +60,10 @@ namespace {
                 return a.string().size() > b.string().size();
             });
             for (auto const& entry : list) {
-                (void)asp::fs::remove(entry);
+                (void)removePath(entry);
             }
         }
-        (void)asp::fs::remove(dir);
+        (void)removePath(dir);
     }
 
     void removePackageFolders() {
@@ -153,7 +160,7 @@ namespace {
 
     void downloadPackage(std::string index, bool updating) {
         auto zipPath = Mod::get()->getTempDir() / "levels-download.zip";
-        (void)asp::fs::remove(zipPath);
+        (void)removePath(zipPath);
 
         showProgressModal(
             updating ? "Updating main levels" : "Downloading main levels",
@@ -179,7 +186,7 @@ namespace {
 
                 auto written = response.into(zipPath);
                 if (written.isErr()) {
-                    (void)asp::fs::remove(zipPath);
+                    (void)removePath(zipPath);
                     failSync("Could not save the main levels download.");
                     return;
                 }
@@ -233,7 +240,7 @@ namespace LevelSync {
 
     void startSync() {
         // leftover from an interrupted download
-        (void)asp::fs::remove(Mod::get()->getTempDir() / "levels-download.zip");
+        (void)removePath(Mod::get()->getTempDir() / "levels-download.zip");
         checkIndex();
     }
 }

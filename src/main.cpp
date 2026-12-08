@@ -686,6 +686,11 @@ void openListingEditor() {
         nullptr
     )));
 }
+void removePath(asp::fs::Path const& path) {
+    std::error_code ec;
+    std::filesystem::remove(path.string(), ec);
+}
+
 // Builds the levels package: everything in levels/, songs/, sfx/, plus the song and sfx files
 // referenced by the levels (by ID). The main track is not included: it is uploaded manually.
 // Returns the referenced files that were not found locally.
@@ -758,11 +763,11 @@ Result<std::vector<std::string>> buildLevelsZip(asp::fs::Path const& out) {
 
 void exportLevelsZip() {
     auto out = Mod::get()->getSaveDir() / "justland-levels.zip";
-    (void)asp::fs::remove(out);
+    (void)removePath(out);
 
     auto result = buildLevelsZip(out);
     if (result.isErr()) {
-        (void)asp::fs::remove(out);
+        (void)removePath(out);
         FLAlertLayer::create("Export .zip", fmt::format("Export failed:\n{}", result.unwrapErr()), "OK")->show();
         return;
     }
