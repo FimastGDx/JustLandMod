@@ -7,7 +7,15 @@
 		"mac": "2.2091",
 		"ios": "2.2091"
 	},
-	"version": "v1.0.0-beta.6",
+	"version": "v1.0.0-beta.7",
+	"settings": {
+		"dev-mode": {
+			"name": "Enable dev mode",
+			"type": "bool",
+			"default": false,
+			"description": "Enables main level configuration. Only works while logged in to the GDPS account FimastGD."
+		}
+	},
 	"id": "lil2kki.main-levels-config",
 	"name": "Main Levels Config",
 	"developers": [ "lil2kki" ],

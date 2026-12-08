@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/GeodeUI.hpp>
+#include <Geode/binding/GJAccountManager.hpp>
 
 using namespace geode::prelude;
 
@@ -7,6 +8,16 @@ using namespace geode::prelude;
 
 #define fileExists fileExistsInSearchPaths
 #define SETTING(type, key_name) Mod::get()->getSettingValue<type>(key_name)
+
+// Level configuration (main level files, level listing, in-game editor) is only active in dev mode.
+// Dev mode needs the setting on AND a GDPS account logged in as FimastGD (an offline name is not enough).
+bool isDevAccountLoggedIn() {
+    auto am = GJAccountManager::sharedState();
+    return am->m_accountID > 0 && std::string(am->m_username.c_str()) == "FimastGD";
+}
+bool isDevModeActive() {
+    return Mod::get()->getSettingValue<bool>("dev-mode") && isDevAccountLoggedIn();
+}
 
 std::string escDEC(std::string str) {
     auto result = matjson::parse(str);
@@ -30,6 +41,7 @@ $execute{
 #include <Geode/modify/LocalLevelManager.hpp>
 class $modify(MLE_LocalLevelManager, LocalLevelManager) {
     std::string getMainLevelString(int id) {
+        if (!isDevModeActive()) return LocalLevelManager::getMainLevelString(id);
         //log::debug("{}({})", __FUNCTION__, id);
 
         auto filename = "levels/" + utils::numToString(id) + ".string.txt";
@@ -67,6 +79,7 @@ class $modify(MLE_LocalLevelManager, LocalLevelManager) {
 class $modify(MLE_LevelTools, LevelTools) {
     inline static GJGameLevel* DefaultLevel = nullptr;
     static GJGameLevel* getLevel(int levelID, bool dontGetLevelString) {
+        if (!isDevModeActive()) return LevelTools::getLevel(levelID, dontGetLevelString);
         //log::debug("{}({}, {})", __FUNCTION__, levelID, dontGetLevelString);
 
         auto level = DefaultLevel ? DefaultLevel : LevelTools::getLevel(levelID, dontGetLevelString);
@@ -180,6 +193,7 @@ class $modify(MLE_LevelTools, LevelTools) {
         return level;
     };
     static bool verifyLevelIntegrity(std::string p0, int p1) {
+        if (!isDevModeActive()) return LevelTools::verifyLevelIntegrity(p0, p1);
         return true;
     }
     static std::string getAudioFileName(int p0) {
@@ -265,7 +279,7 @@ inline std::vector<int> parseListingIDs(std::string list) {
 #include <Geode/modify/BoomScrollLayer.hpp>
 class $modify(BoomScrollLayerLevelSelectExt, BoomScrollLayer) {
     static BoomScrollLayer* create(cocos2d::CCArray * pages, int unk1, bool unk2, cocos2d::CCArray * unk3, DynamicScrollDelegate * delegate) {
-        if (delegate and unk3) {
+        if (delegate and unk3 and isDevModeActive()) {
             if (auto layer = exact_cast<LevelSelectLayer*>(delegate)) { //is created for LevelSelectLayer
                 auto file = "levels/_list.txt";
                 CCFileUtils::get()->m_fullPathCache.erase(file);
@@ -327,6 +341,7 @@ class $modify(MLE_LevelSelectExt, LevelSelectLayer) {
         }
     }
     bool init(int instpage) {
+        if (!isDevModeActive()) return LevelSelectLayer::init(instpage);
         if (instpage + 1 == LastPlayedPageLevelID) instpage = LastPlayedPage;
         if (ForceNextTo) { instpage = ForceNextTo; ForceNextTo = 0; }
         return LevelSelectLayer::init(instpage);
@@ -338,6 +353,7 @@ class $modify(MLE_LevelPageExt, LevelPage) {
     void updateDynamicPage(GJGameLevel * pLevel) { //dynamic page update function is hell
         Ref level = pLevel;
         LevelPage::updateDynamicPage(level);
+        if (!isDevModeActive()) return;
         if (auto difficultySprite = m_difficultySprite) {
             auto diffID = static_cast<int>(level->m_difficulty);
 
@@ -388,7 +404,7 @@ class $modify(MLE_LevelEditorLayer, LevelEditorLayer) {
     bool saveLevel() {
         auto asd = LevelEditorLayer::saveLevel();
         auto level = m_level;
-        if (isMainLevel(level)) {
+        if ((isMainLevel(level)) && isDevModeActive()) {
             auto string = CCFileUtils::get()->fullPathForFilename(("levels/" + utils::numToString(level->m_levelID.value()) + ".string.txt").c_str(), !"why");
             file::writeString(string.c_str(), level->m_levelString.c_str()).err();
             auto object = CCFileUtils::get()->fullPathForFilename(("levels/" + utils::numToString(level->m_levelID.value()) + ".object.ini").c_str(), !"why");
@@ -421,7 +437,7 @@ class $modify(MLE_EditorUI, EditorUI) {
     }
     bool init(LevelEditorLayer * editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
-        if (isMainLevel(m_editorLayer->m_level)) scheduleOnce(
+        if ((isMainLevel(m_editorLayer->m_level)) && isDevModeActive()) scheduleOnce(
             schedule_selector(MLE_EditorUI::showInfoPopup), 0.f
         );
         return true;
@@ -557,7 +573,7 @@ class $modify(MLE_EditorUI, EditorUI) {
         popup->m_buttonMenu->addChild(reset);
     };
     void onSettings(cocos2d::CCObject * sender) {
-        if (isMainLevel(m_editorLayer->m_level)) {
+        if ((isMainLevel(m_editorLayer->m_level)) && isDevModeActive()) {
             scheduleOnce(schedule_selector(MLE_EditorUI::openSetupWindows), 0.1f);
         }
         EditorUI::onSettings(sender);
@@ -648,11 +664,22 @@ void openListingEditor() {
     )));
 }
 $on_mod(Loaded) {
+    listenForSettingChanges<bool>("dev-mode", [](bool enabled) {
+        // the setting can't be turned on without the FimastGD GDPS login: revert it
+        if (enabled && !isDevAccountLoggedIn()) {
+            Mod::get()->setSavedValue<bool>("dev-mode", false);
+            FLAlertLayer::create(
+                "Dev mode",
+                "Dev mode needs a GDPS account logged in as FimastGD.",
+                "OK"
+            )->show();
+        }
+    });
     ModPopupUIEvent().listen(
         [](FLAlertLayer* popup, std::string_view modID, std::optional<Mod*> mod) -> bool {
             if (modID == GEODE_MOD_ID) {
                 auto settings = typeinfo_cast<CCMenuItemSpriteExtra*>(popup->querySelector("settings-button"));
-                if (settings) {//accountBtn_settings_001.png
+                if (settings && isDevModeActive()) {//accountBtn_settings_001.png
                     auto a = CCSprite::createWithSpriteFrameName("accountBtn_settings_001.png");
                     a->setScale(0.725f);
                     settings->setSprite(a);
@@ -670,7 +697,7 @@ $on_mod(Loaded) {
 #include <Geode/modify/LevelCell.hpp>
 class $modify(MLE_LevelCell, LevelCell) {
     void onClick(cocos2d::CCObject * sender) {
-        if (m_level && m_level->m_levelType == GJLevelType::Main && !m_cellMode) {
+        if (m_level && m_level->m_levelType == GJLevelType::Main && !m_cellMode && isDevModeActive()) {
             createQuickPopup(
                 "Edit Main Level"
                 ,
@@ -719,6 +746,7 @@ class $modify(MLE_GameObjectExt, GameObject) {
     ) {
         auto rtn = GameObject::objectFromVector(p0, p1, p2, p3);
         if (!rtn) return rtn;
+        if (!isDevModeActive()) return rtn;
         if (auto editor = typeinfo_cast<LevelEditorLayer*>(p2)) {
             if (rtn) if (rtn->m_objectID == 142) {
                 rtn->setUserObject("org-"_spr + std::string("m_objectID"), valTagContainerObj(rtn->m_objectID));
