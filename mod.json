@@ -16,14 +16,12 @@
 			"description": "Enables main level configuration. Only works while logged in to the GDPS account FimastGD."
 		}
 	},
-	"id": "lil2kki.main-levels-config",
-	"name": "Main Levels Config",
-	"developers": [ "lil2kki" ],
-	"description": "Edit main levels at runtime based on config!",
+	"id": "fimastgd.justland",
+	"name": "JustLand",
+	"developers": [ "FimastGD" ],
+	"description": "JustLand GDPS Master Mod\nCredits: Original main levels config sources by lil2kki.",
 	"links": {
-		"homepage": "https://t.me/thaLILNIKKI",
-		"community": "https://discord.gg/kXjQ8QEWNU",
-		"source": "https://github.com/lil2kki/Main-Levels-Config"
+		"homepage": "https://justland.fun"
 	},
 	"tags": [ "gameplay", "music", "interface", "utility", "customization", "cheat" ]
 }
