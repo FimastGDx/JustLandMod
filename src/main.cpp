@@ -185,9 +185,9 @@ class $modify(MLE_LevelTools, LevelTools) {
 
         //m_songID
         if (!(Ini.KeyExists("GJGameLevel", "m_songID"))) Ini.SetLongValue(
-            "GJGameLevel", "m_songID", level->m_songID, "; Song ID"
+            "GJGameLevel", "m_songID", level->m_audioTrack, "; Song ID"
         );
-        else level->m_songID = Ini.GetLongValue("GJGameLevel", "m_songID");
+        else level->m_audioTrack = Ini.GetLongValue("GJGameLevel", "m_songID");
 
         //m_songIDs
         if (!(Ini.KeyExists("GJGameLevel", "m_songIDs"))) Ini.SetValue(
@@ -234,8 +234,11 @@ class $modify(MLE_LevelTools, LevelTools) {
         //log::debug("{}:{}({})", __func__, __LINE__, p0);
         auto dotted = fmt::format("audio.{}.mp3", p0);
         auto folder = fmt::format("audio/{}.mp3", p0);
-        auto found = fileExists(dotted.c_str()) ? dotted : (fileExists(folder.c_str()) ? folder : std::string());
-        notifySongLookup("audio", p0, false, !found.empty(), folder);
+        auto song = fmt::format("songs/{}.mp3", p0);
+        auto found = fileExists(dotted.c_str()) ? dotted
+            : fileExists(folder.c_str()) ? folder
+            : fileExists(song.c_str()) ? song : std::string();
+        notifySongLookup("audio", p0, false, !found.empty(), song);
         if (!found.empty()) return found;
         return LevelTools::getAudioFileName(p0).c_str();
     };
@@ -538,10 +541,10 @@ class $modify(MLE_EditorUI, EditorUI) {
         m_starsINP->getChildByType<SimpleTextArea>()->setAnchorPoint({ 0.f, 0.3f });
         m_starsINP->setFilter("0123456789");
         popup->m_buttonMenu->addChild(m_starsINP);
-        //m_songID (custom track)
+        //m_audioTrack
         auto m_audioTrackINP = TextInput::create(180.f, "");
-        m_audioTrackINP->setCallback([level](auto& str) { level->m_songID = utils::numFromString<int>(str).unwrapOr(level->m_songID); });
-        m_audioTrackINP->setString(utils::numToString(level->m_songID).c_str());
+        m_audioTrackINP->setCallback([level](auto& str) { level->m_audioTrack = utils::numFromString<int>(str).unwrapOr(level->m_audioTrack); });
+        m_audioTrackINP->setString(utils::numToString(level->m_audioTrack).c_str());
         m_audioTrackINP->setPosition({ 58.000f, 56.000f });
         m_audioTrackINP->addChild(SimpleTextArea::create("Track:\n \n \n ", "bigFont.fnt", 0.5f, 180.f), 0, 100);
         m_audioTrackINP->getChildByType<SimpleTextArea>()->setAnchorPoint({ 0.f, 0.3f });
