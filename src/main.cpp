@@ -28,6 +28,17 @@ bool isLevelsActive() {
     return isDevModeActive() || LevelSync::packageInstalled();
 }
 
+// On-screen line about a song or audio lookup, shown once per kind and ID per launch.
+void notifySongLookup(std::string const& kind, int id, bool loading, bool found, std::string const& expected) {
+    static std::set<std::string> shown;
+    if (!shown.insert(fmt::format("{}:{}", kind, id)).second) return;
+    auto text = fmt::format(
+        "{} {}: {}\nexpected: {}\nloading layer: {}",
+        kind, id, found ? "file found" : "file missing", expected, loading ? "yes" : "no"
+    );
+    queueInMainThread([text] { Notification::create(text, NotificationIcon::Warning)->show(); });
+}
+
 std::string escDEC(std::string str) {
     auto result = matjson::parse(str);
     if (auto err = result.err()) return str + "\n" + err.value().message;
@@ -221,22 +232,14 @@ class $modify(MLE_LevelTools, LevelTools) {
     }
     static std::string getAudioFileName(int p0) {
         //log::debug("{}:{}({})", __func__, __LINE__, p0);
-        if (auto as = fmt::format("audio.{}.mp3", p0); fileExists(as.c_str())) return as.c_str();
-        if (auto as = fmt::format("audio/{}.mp3", p0); fileExists(as.c_str())) return as.c_str();
+        auto dotted = fmt::format("audio.{}.mp3", p0);
+        auto folder = fmt::format("audio/{}.mp3", p0);
+        auto found = fileExists(dotted.c_str()) ? dotted : (fileExists(folder.c_str()) ? folder : std::string());
+        notifySongLookup("audio", p0, false, !found.empty(), folder);
+        if (!found.empty()) return found;
         return LevelTools::getAudioFileName(p0).c_str();
     };
 };
-
-// On-screen line about a song lookup, shown once per track ID per launch.
-void notifySongLookup(int id, bool loading, bool found, std::string const& expected) {
-    static std::set<int> shown;
-    if (!shown.insert(id).second) return;
-    auto text = fmt::format(
-        "Track {}: {}\nexpected: {}\nloading layer: {}",
-        id, found ? "file found" : "file missing", expected, loading ? "yes" : "no"
-    );
-    queueInMainThread([text] { Notification::create(text, NotificationIcon::Warning)->show(); });
-}
 
 #include <Geode/modify/MusicDownloadManager.hpp>
 class $modify(MLE_MusicDownloadManager, MusicDownloadManager) {
@@ -269,7 +272,7 @@ class $modify(MLE_MusicDownloadManager, MusicDownloadManager) {
             }
         }
 
-        notifySongLookup(id, loading, !found.empty(), expected);
+        notifySongLookup("track", id, loading, !found.empty(), expected);
         if (!found.empty()) return CCFileUtils::get()->fullPathForFilename(found.c_str(), 0);
         return MusicDownloadManager::pathForSong(id);
     }
