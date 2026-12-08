@@ -831,7 +831,9 @@ void openDevSettings() {
 
 $on_mod(Loaded) {
     listenForSettingChanges<bool>("dev-mode", [](bool enabled) {
-        if (!enabled) LevelSync::clearIndex();
+        // only the dev account turning dev mode off re-downloads the package on the next launch;
+        // the revert for other accounts must not drop the installed levels
+        if (!enabled && isDevAccountLoggedIn()) LevelSync::clearIndex();
         // the setting can't be turned on without the FimastGD GDPS login: revert it
         if (enabled && !isDevAccountLoggedIn()) {
             Mod::get()->setSettingValue<bool>("dev-mode", false);
