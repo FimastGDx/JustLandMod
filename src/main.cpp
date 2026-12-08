@@ -782,8 +782,8 @@ void exportLevelsZip() {
 }
 
 void exitDevMode() {
-    Mod::get()->setSavedValue<bool>("dev-mode", false);
-    // the server package is downloaded again on the next launch
+    Mod::get()->setSettingValue<bool>("dev-mode", false);
+
     LevelSync::clearIndex();
     FLAlertLayer::create(
         "Dev mode",
@@ -821,7 +821,7 @@ $on_mod(Loaded) {
         if (!enabled) LevelSync::clearIndex();
         // the setting can't be turned on without the FimastGD GDPS login: revert it
         if (enabled && !isDevAccountLoggedIn()) {
-            Mod::get()->setSavedValue<bool>("dev-mode", false);
+            Mod::get()->setSettingValue<bool>("dev-mode", false);
             FLAlertLayer::create(
                 "Dev mode",
                 "Dev mode needs a GDPS account logged in as FimastGD.",
