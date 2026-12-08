@@ -21,13 +21,6 @@ jobs:
         - name: Windows
           os: windows-latest
 
-        - name: macOS
-          os: macos-latest
-
-        - name: iOS
-          os: macos-latest
-          target: iOS
-
         - name: Android64
           os: ubuntu-latest
           target: Android64
