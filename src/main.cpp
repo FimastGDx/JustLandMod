@@ -12,6 +12,9 @@ using namespace geode::prelude;
 #include <system_error>
 #include "LevelSync.hpp"
 #include "Intro.hpp"
+#include "Credits.hpp"
+#include "EmbeddedImage.hpp"
+#include "IntroAssets.hpp"
 #include "MainLogoData.hpp"
 
 #define fileExists fileExistsInSearchPaths
@@ -80,6 +83,24 @@ void replaceLogoSprite(CCSprite* logo) {
     logo->removeFromParentAndCleanup(true);
 }
 
+// The Newgrounds button at the bottom of the main menu becomes the Credits button (creditsBtn.png).
+CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
+    auto item = static_cast<CCMenuItemSpriteExtra*>(menuLayer->getChildByIDRecursive("newgrounds-button"));
+    if (!item) return nullptr;
+
+    auto normal = static_cast<CCSprite*>(item->getNormalImage());
+    auto icon = makeEmbeddedSprite(CREDITS_BTN_PNG, sizeof(CREDITS_BTN_PNG));
+    if (normal && icon) {
+        // keep the on-screen size of the original button
+        auto box = normal->getScaledContentSize();
+        auto size = icon->getContentSize();
+        normal->setTexture(icon->getTexture());
+        normal->setTextureRect(CCRect(0, 0, size.width, size.height));
+        normal->setScale(std::min(box.width / size.width, box.height / size.height));
+    }
+    return item;
+}
+
 // Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
 #include <Geode/modify/MenuLayer.hpp>
 class $modify(JLMenuLayer, MenuLayer) {
@@ -88,12 +109,19 @@ class $modify(JLMenuLayer, MenuLayer) {
         replaceLogoSprite(findFirstChildRecursive<CCSprite>(this, [](CCSprite* s) {
             return s->getID() == "main-title" || isSpriteFrameName(s, "GJ_logo_001.png");
         }));
+        if (auto creditsButton = replaceNewgroundsButton(this)) {
+            creditsButton->setTarget(this, menu_selector(JLMenuLayer::onCreditsButton));
+        }
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;
             queueInMainThread([] { LevelSync::startSync([] { Intro::startIfNeeded(); }); });
         }
         return true;
+    }
+
+    void onCreditsButton(CCObject*) {
+        Credits::open();
     }
 };
 
