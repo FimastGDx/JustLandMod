@@ -6,7 +6,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/DialogLayer.hpp>
 #include <Geode/modify/DialogObject.hpp>
-#include <Geode/cocos/layers_scenes_transitions_nodes/CCTransition.h>
 
 #include <algorithm>
 
@@ -14,19 +13,55 @@ namespace {
     constexpr auto SEEN_KEY = "intro-seen";
     constexpr float FADE_TIME = 0.8f;
     constexpr float DIALOGUE_DELAY = 0.8f;
+    constexpr int INTRO_Z = 10000;
 
-    CCScene* s_menuScene = nullptr;  // the main menu, kept while the intro plays
+    CCLayer* s_intro = nullptr;      // the intro layer over the main menu while it plays
     bool s_dialogueActive = false;   // the intro dialogue is on screen: portraits use the intro icon
 
-    // returns to the main menu with a fade
+    // the main menu keeps running underneath; its buttons are switched off while the intro plays
+    void setMenusEnabled(CCNode* node, bool enabled) {
+        if (auto menu = typeinfo_cast<CCMenu*>(node)) menu->setEnabled(enabled);
+        if (auto children = node->getChildren()) {
+            for (auto child : CCArrayExt<CCNode*>(children)) setMenusEnabled(child, enabled);
+        }
+    }
+
+    void setMenuMusicPaused(bool paused) {
+        if (auto engine = FMODAudioEngine::sharedEngine()) {
+            if (auto channel = engine->m_backgroundMusicChannel) channel->setPaused(paused);
+        }
+    }
+
+    // fades the intro out to black, removes it and brings the menu back
     void finishIntro() {
         Mod::get()->setSavedValue<bool>(SEEN_KEY, true);
         s_dialogueActive = false;
-        if (!s_menuScene) return;
 
-        CCDirector::sharedDirector()->replaceScene(CCTransitionFade::create(FADE_TIME, s_menuScene));
-        s_menuScene->release();
-        s_menuScene = nullptr;
+        auto intro = s_intro;
+        if (!intro) return;
+        auto scene = intro->getParent();
+        if (!scene) return;
+
+        auto director = CCDirector::sharedDirector();
+        auto winSize = director->getWinSize();
+        auto curtain = CCLayerColor::create(ccc4(0, 0, 0, 255), winSize.width, winSize.height);
+        curtain->setOpacity(0);
+        scene->addChild(curtain, INTRO_Z + 1);
+
+        curtain->runAction(CCSequence::create(
+            CCFadeTo::create(FADE_TIME, 255),
+            CallFuncExt::create([intro, scene] {
+                intro->removeFromParentAndCleanup(true);
+                s_intro = nullptr;
+                setMenusEnabled(scene, true);
+                setMenuMusicPaused(false);
+            }),
+            CCFadeTo::create(FADE_TIME, 0),
+            CallFuncExt::create([curtain] {
+                curtain->removeFromParentAndCleanup(true);
+            }),
+            nullptr
+        ));
     }
 
     // closes the intro when the last message of the dialogue is dismissed
@@ -43,6 +78,9 @@ namespace {
     }
 
     void showDialogue() {
+        auto intro = s_intro;
+        if (!intro) return;
+
         std::string text(reinterpret_cast<char const*>(INTRO_LOG_JSON), sizeof(INTRO_LOG_JSON));
         auto parsed = matjson::parse(text);
         if (parsed.isErr()) {
@@ -79,8 +117,18 @@ namespace {
         s_dialogueActive = true;
         auto layer = DialogLayer::createWithObjects(lines, 2);
         layer->updateChatPlacement(static_cast<DialogChatPlacement>(0)); // centre
+
+        // "darkblue" in the JSON is the Geode dark blue frame, the same as Custom-Textboxes
+        if (auto slice = layer->m_mainLayer->getChildByType<CCScale9Sprite>(0)) {
+            if (auto frame = CCSprite::create("geode.loader/GE_square02.png")) {
+                auto size = slice->getContentSize();
+                slice->setSpriteFrame(frame->displayFrame());
+                slice->setContentSize(size);
+            }
+        }
+
         layer->animateInRandomSide();
-        layer->addToMainScene();
+        intro->addChild(layer, 20);
 
         auto delegate = new IntroDialogueDelegate();
         delegate->autorelease();
@@ -89,36 +137,54 @@ namespace {
     }
 
     void start() {
-        auto director = CCDirector::sharedDirector();
-        auto menu = director->getRunningScene();
-        if (!menu) return;
+        if (s_intro) return;
 
-        menu->retain();
-        s_menuScene = menu;
+        auto director = CCDirector::sharedDirector();
+        auto scene = director->getRunningScene();
+        if (!scene) return;
 
         auto winSize = director->getWinSize();
-        auto scene = CCScene::create();
+        auto center = ccp(winSize.width / 2, winSize.height / 2);
 
-        // background covers the whole screen
-        if (auto bg = makeEmbeddedSprite(INTRO_BG_PNG, sizeof(INTRO_BG_PNG))) {
+        auto intro = CCLayer::create();
+        s_intro = intro;
+        scene->addChild(intro, INTRO_Z);
+
+        // background covers the whole screen; the vignette darkens the edges
+        auto bg = makeEmbeddedSprite(INTRO_BG_PNG, sizeof(INTRO_BG_PNG));
+        auto vignette = makeEmbeddedSprite(INTRO_VIGNETTE_PNG, sizeof(INTRO_VIGNETTE_PNG));
+        if (bg) {
             auto size = bg->getContentSize();
             bg->setScale(std::max(winSize.width / size.width, winSize.height / size.height));
-            bg->setPosition(ccp(winSize.width / 2, winSize.height / 2));
-            scene->addChild(bg, 0);
+            bg->setPosition(center);
+            bg->setOpacity(0);
+            intro->addChild(bg, 0);
         }
-
-        // black vignette over the edges hides the borders of the background
-        if (auto vignette = makeEmbeddedSprite(INTRO_VIGNETTE_PNG, sizeof(INTRO_VIGNETTE_PNG))) {
+        if (vignette) {
             auto size = vignette->getContentSize();
             vignette->setScaleX(winSize.width / size.width);
             vignette->setScaleY(winSize.height / size.height);
-            vignette->setPosition(ccp(winSize.width / 2, winSize.height / 2));
-            scene->addChild(vignette, 1);
+            vignette->setPosition(center);
+            vignette->setOpacity(0);
+            intro->addChild(vignette, 1);
         }
 
-        director->replaceScene(CCTransitionFade::create(FADE_TIME, scene));
-        scene->runAction(CCSequence::create(
-            CCDelayTime::create(FADE_TIME + DIALOGUE_DELAY),
+        // the screen fades to black, then the background appears and fades in
+        auto cover = CCLayerColor::create(ccc4(0, 0, 0, 255), winSize.width, winSize.height);
+        cover->setOpacity(0);
+        intro->addChild(cover, 2);
+
+        setMenusEnabled(scene, false);
+        setMenuMusicPaused(true);
+
+        cover->runAction(CCSequence::create(
+            CCFadeTo::create(FADE_TIME, 255),
+            CallFuncExt::create([bg, vignette] {
+                if (bg) bg->setOpacity(255);
+                if (vignette) vignette->setOpacity(255);
+            }),
+            CCFadeTo::create(FADE_TIME, 0),
+            CCDelayTime::create(DIALOGUE_DELAY),
             CallFuncExt::create([] { showDialogue(); }),
             nullptr
         ));
