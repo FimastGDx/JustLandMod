@@ -5,6 +5,7 @@
 using namespace geode::prelude;
 
 #include <SimpleIni.h>
+#include <algorithm>
 #include <filesystem>
 #include <set>
 #include <string_view>
@@ -45,11 +46,35 @@ $execute{
     }) CCFileUtils::get()->addPriorityPath(path.c_str());
 };
 
+// Replaces the Geometry Dash title logo in the main menu with mainLogo.png, keeping the aspect ratio.
+void replaceMenuLogo(CCNode* menu) {
+    auto logo = findFirstChildRecursive<CCSprite>(menu, [](CCSprite* sprite) {
+        return isSpriteFrameName(sprite, "GJ_logo_001.png");
+    });
+    if (!logo) return;
+    auto image = CCSprite::create("mainLogo.png");
+    if (!image) return;
+
+    // the on-screen box of the original logo
+    auto box = logo->getContentSize();
+    box.width *= logo->getScaleX();
+    box.height *= logo->getScaleY();
+    auto imageSize = image->getContentSize();
+    float scale = std::min(box.width / imageSize.width, box.height / imageSize.height);
+
+    image->setAnchorPoint(logo->getAnchorPoint());
+    image->setPosition(logo->getPosition());
+    image->setScale(scale);
+    if (auto parent = logo->getParent()) parent->addChild(image, logo->getZOrder());
+    logo->removeFromParentAndCleanup(true);
+}
+
 // Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
 #include <Geode/modify/MenuLayer.hpp>
 class $modify(JLMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
+        replaceMenuLogo(this);
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;
