@@ -47,12 +47,10 @@ $execute{
 };
 
 // Replaces the Geometry Dash title logo in the main menu with mainLogo.png, keeping the aspect ratio.
-void replaceMenuLogo(CCNode* menu) {
-    auto logo = findFirstChildRecursive<CCSprite>(menu, [](CCSprite* sprite) {
-        return isSpriteFrameName(sprite, "GJ_logo_001.png");
-    });
+// Replaces a Geometry Dash logo sprite with mainLogo.png, keeping the aspect ratio.
+void replaceLogoSprite(CCSprite* logo) {
     if (!logo) return;
-    auto image = CCSprite::create("mainLogo.png");
+    auto image = CCSprite::create("mainLogo.png"_spr);
     if (!image) return;
 
     // the on-screen box of the original logo
@@ -74,12 +72,25 @@ void replaceMenuLogo(CCNode* menu) {
 class $modify(JLMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
-        replaceMenuLogo(this);
+        replaceLogoSprite(findFirstChildRecursive<CCSprite>(this, [](CCSprite* s) {
+            return s->getID() == "main-title" || isSpriteFrameName(s, "GJ_logo_001.png");
+        }));
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;
             queueInMainThread([] { LevelSync::startSync(); });
         }
+        return true;
+    }
+};
+
+#include <Geode/modify/LoadingLayer.hpp>
+class $modify(JLLoadingLayer, LoadingLayer) {
+    bool init(bool fromReload) {
+        if (!LoadingLayer::init(fromReload)) return false;
+        replaceLogoSprite(findFirstChildRecursive<CCSprite>(this, [](CCSprite* s) {
+            return s->getID() == "gd-logo";
+        }));
         return true;
     }
 };
