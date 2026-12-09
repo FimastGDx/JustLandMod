@@ -30,3 +30,26 @@ CPMAddPackage(
     GIT_TAG origin/master
 )
 include_directories(${simpleini_SOURCE_DIR})
+
+# Intro assets are compiled into the binary as byte arrays (mod resources are not packed into the .geode here).
+# assets/<file>:<C array name>
+set(INTRO_ASSETS
+    "central-bg.png:INTRO_BG_PNG"
+    "intro-icon.png:INTRO_ICON_PNG"
+    "vignette.png:INTRO_VIGNETTE_PNG"
+    "introLog.json:INTRO_LOG_JSON"
+)
+set(INTRO_HEADER_CONTENT "#pragma once\n")
+foreach(asset IN LISTS INTRO_ASSETS)
+    string(REPLACE ":" ";" asset_parts "${asset}")
+    list(GET asset_parts 0 asset_file)
+    list(GET asset_parts 1 asset_var)
+    set(asset_path "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset_file}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${asset_path}")
+    file(READ "${asset_path}" asset_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," asset_bytes "${asset_hex}")
+    string(APPEND INTRO_HEADER_CONTENT "inline constexpr unsigned char ${asset_var}[] = {${asset_bytes}};\n")
+endforeach()
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/IntroAssets.hpp" "${INTRO_HEADER_CONTENT}")
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

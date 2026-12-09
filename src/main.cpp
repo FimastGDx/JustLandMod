@@ -11,6 +11,7 @@ using namespace geode::prelude;
 #include <string_view>
 #include <system_error>
 #include "LevelSync.hpp"
+#include "Intro.hpp"
 #include "MainLogoData.hpp"
 
 #define fileExists fileExistsInSearchPaths
@@ -90,7 +91,7 @@ class $modify(JLMenuLayer, MenuLayer) {
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;
-            queueInMainThread([] { LevelSync::startSync(); });
+            queueInMainThread([] { LevelSync::startSync([] { Intro::startIfNeeded(); }); });
         }
         return true;
     }
@@ -853,13 +854,34 @@ void exitDevMode() {
     )->show();
 }
 
+void resetIntro() {
+    Intro::resetSeen();
+    FLAlertLayer::create(
+        "Intro",
+        "The intro will play again on the next launch.",
+        "OK"
+    )->show();
+}
+
+void openDevTools() {
+    createQuickPopup(
+        "Dev tools",
+        "Reset the intro or export the level package.",
+        "Reset intro", "Export .zip",
+        [](void*, bool export_) {
+            if (export_) exportLevelsZip();
+            else resetIntro();
+        }
+    );
+}
+
 void openDevMore() {
     createQuickPopup(
         "Dev settings",
-        "Export the level package or leave dev mode.",
-        "Exit dev mode", "Export .zip",
-        [](void*, bool export_) {
-            if (export_) exportLevelsZip();
+        "Leave dev mode or open more tools.",
+        "Exit dev mode", "More",
+        [](void*, bool more) {
+            if (more) openDevTools();
             else exitDevMode();
         }
     );

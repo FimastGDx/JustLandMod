@@ -27,6 +27,16 @@ namespace {
 
     geode::async::TaskHolder<web::WebResponse> s_requests;
 
+    // runs once the levels are ready (installed or already up to date); not called on failure
+    std::function<void()> s_onReady;
+
+    void finishSync() {
+        if (!s_onReady) return;
+        auto callback = s_onReady;
+        s_onReady = nullptr;
+        callback();
+    }
+
     // progress modal (not closable while it is open)
     MDPopup* s_popup = nullptr;
     CCLayerColor* s_fill = nullptr;
@@ -154,6 +164,7 @@ namespace {
                 setCachedIndex(index);
                 closeProgressModal();
                 Notification::create("Main levels are up to date", NotificationIcon::Success)->show();
+                finishSync();
             });
         }).detach();
     }
@@ -208,6 +219,9 @@ namespace {
                     if (cached.empty()) {
                         failSync("Could not reach the main levels server.\nCheck your internet connection and restart the game.");
                     }
+                    else {
+                        finishSync();
+                    }
                     return;
                 }
 
@@ -216,11 +230,15 @@ namespace {
                     if (cached.empty()) {
                         failSync("The main levels server returned an invalid index.");
                     }
+                    else {
+                        finishSync();
+                    }
                     return;
                 }
 
                 if (index == cached) {
-                    return; // already up to date
+                    finishSync(); // already up to date
+                    return;
                 }
 
                 downloadPackage(index, !cached.empty());
@@ -238,7 +256,8 @@ namespace LevelSync {
         setCachedIndex("");
     }
 
-    void startSync() {
+    void startSync(std::function<void()> onReady) {
+        s_onReady = std::move(onReady);
         // leftover from an interrupted download
         (void)removePath(Mod::get()->getTempDir() / "levels-download.zip");
         checkIndex();
