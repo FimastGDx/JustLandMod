@@ -8,7 +8,9 @@
 #include <Geode/modify/DialogObject.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
+#include <string>
 
 namespace {
     constexpr auto SEEN_KEY = "intro-seen";
@@ -110,6 +112,63 @@ namespace {
         return obj[key].asString().unwrapOr("");
     }
 
+    // GD rich text only knows fixed letter colors. These are approximate RGB values of those tags.
+    struct TagColor {
+        char const* tag;
+        int r, g, b;
+    };
+    constexpr TagColor GD_COLOR_TAGS[] = {
+        {"cr", 255, 64, 64},    // red
+        {"cg", 64, 255, 64},    // green
+        {"cb", 64, 64, 255},    // blue
+        {"cy", 255, 255, 64},   // yellow
+        {"co", 255, 160, 32},   // orange
+        {"cl", 64, 200, 255},   // light blue
+        {"cp", 200, 64, 255},   // purple
+        {"cc", 64, 255, 255},   // cyan
+        {"cx", 255, 255, 255},  // white
+    };
+
+    // the closest fixed tag to an RGB color
+    std::string nearestColorTag(int r, int g, int b) {
+        auto best = GD_COLOR_TAGS[0];
+        long bestDist = -1;
+        for (auto const& c : GD_COLOR_TAGS) {
+            long dr = c.r - r, dg = c.g - g, db = c.b - b;
+            long dist = dr * dr + dg * dg + db * db;
+            if (bestDist < 0 || dist < bestDist) {
+                bestDist = dist;
+                best = c;
+            }
+        }
+        return std::string("<") + best.tag + ">";
+    }
+
+    // "<#8aff73>" becomes the nearest fixed color tag; "</c>" stays as it is
+    std::string approximateHexColors(std::string const& text) {
+        std::string out;
+        out.reserve(text.size());
+        size_t i = 0;
+        while (i < text.size()) {
+            if (i + 9 <= text.size() && text[i] == '<' && text[i + 1] == '#' && text[i + 8] == '>') {
+                auto hex = text.substr(i + 2, 6);
+                bool valid = std::all_of(hex.begin(), hex.end(), [](char ch) {
+                    return std::isxdigit(static_cast<unsigned char>(ch)) != 0;
+                });
+                if (valid) {
+                    int r = std::stoi(hex.substr(0, 2), nullptr, 16);
+                    int g = std::stoi(hex.substr(2, 2), nullptr, 16);
+                    int b = std::stoi(hex.substr(4, 2), nullptr, 16);
+                    out += nearestColorTag(r, g, b);
+                    i += 9;
+                    continue;
+                }
+            }
+            out += text[i++];
+        }
+        return out;
+    }
+
     void showDialogue() {
         auto intro = s_intro;
         if (!intro) return;
@@ -131,9 +190,10 @@ namespace {
         auto messages = json["messages"].asArray().unwrap();
         for (auto m : messages) {
             double scale = m.contains("scale") ? m["scale"].asDouble().unwrapOr(1.0) : 1.0;
+            auto content = approximateHexColors(stringField(m, "content"));
             auto dialog = DialogObject::create(
                 stringField(m, "name").c_str(),
-                stringField(m, "content").c_str(),
+                content.c_str(),
                 8, // default portrait, replaced by the intro icon
                 static_cast<float>(scale),
                 false,
