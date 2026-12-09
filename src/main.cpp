@@ -11,6 +11,7 @@ using namespace geode::prelude;
 #include <string_view>
 #include <system_error>
 #include "LevelSync.hpp"
+#include "MainLogoData.hpp"
 
 #define fileExists fileExistsInSearchPaths
 #define SETTING(type, key_name) Mod::get()->getSettingValue<type>(key_name)
@@ -47,10 +48,21 @@ $execute{
 };
 
 // Replaces the Geometry Dash title logo in the main menu with mainLogo.png, keeping the aspect ratio.
+// Builds a sprite from the embedded mainLogo.png bytes.
+CCSprite* makeMainLogoSprite() {
+    auto image = new CCImage();
+    image->autorelease();
+    if (!image->initWithImageData(const_cast<unsigned char*>(MAIN_LOGO_PNG), sizeof(MAIN_LOGO_PNG))) return nullptr;
+    auto texture = new CCTexture2D();
+    texture->autorelease();
+    if (!texture->initWithImage(image)) return nullptr;
+    return CCSprite::createWithTexture(texture);
+}
+
 // Replaces a Geometry Dash logo sprite with mainLogo.png, keeping the aspect ratio.
 void replaceLogoSprite(CCSprite* logo) {
     if (!logo) return;
-    auto image = CCSprite::create("mainLogo.png"_spr);
+    auto image = makeMainLogoSprite();
     if (!image) return;
 
     // the on-screen box of the original logo
