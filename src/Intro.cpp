@@ -57,7 +57,8 @@ namespace {
         }
 
         auto lines = CCArray::create();
-        for (auto m : json["messages"].asArray().unwrapOrDefault()) {
+        auto messages = json["messages"].asArray().unwrap();
+        for (auto m : messages) {
             double scale = m.contains("scale") ? m["scale"].asDouble().unwrapOr(1.0) : 1.0;
             auto dialog = DialogObject::create(
                 stringField(m, "name").c_str(),
