@@ -1,13 +1,11 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/GeodeUI.hpp>
-#include <Geode/ui/TextInput.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
 
 using namespace geode::prelude;
 
 #include <SimpleIni.h>
 #include <algorithm>
-#include <cstdlib>
 #include <filesystem>
 #include <set>
 #include <string_view>
@@ -86,6 +84,10 @@ void replaceLogoSprite(CCSprite* logo) {
 }
 
 // The Newgrounds button at the bottom of the main menu becomes the Credits button (creditsBtn.png).
+// Scale picked in game with the temporary size tuning input; lift raises the button slightly.
+constexpr float CREDITS_BUTTON_SCALE = 1.42f;
+constexpr float CREDITS_BUTTON_LIFT = 4.f;
+
 CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
     auto item = static_cast<CCMenuItemSpriteExtra*>(menuLayer->getChildByIDRecursive("newgrounds-button"));
     if (!item) return nullptr;
@@ -93,55 +95,21 @@ CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
     auto normal = static_cast<CCSprite*>(item->getNormalImage());
     auto icon = makeEmbeddedSprite(CREDITS_BTN_PNG, sizeof(CREDITS_BTN_PNG));
     if (normal && icon) {
-        // keep the on-screen size of the original button
-        auto box = normal->getScaledContentSize();
+        auto oldSize = item->getContentSize();
         auto size = icon->getContentSize();
         normal->setTexture(icon->getTexture());
         normal->setTextureRect(CCRect(0, 0, size.width, size.height));
-        normal->setScale(std::min(box.width / size.width, box.height / size.height));
+        normal->setScale(CREDITS_BUTTON_SCALE);
+
+        // the click area follows the button; shift the item so the enlarged button stays where it was tuned
+        auto newSize = CCSize(size.width * CREDITS_BUTTON_SCALE, size.height * CREDITS_BUTTON_SCALE);
+        item->setContentSize(newSize);
+        item->setPosition(item->getPosition() + ccp(
+            (newSize.width - oldSize.width) / 2.f,
+            (newSize.height - oldSize.height) / 2.f + CREDITS_BUTTON_LIFT
+        ));
     }
     return item;
-}
-
-// TEMPORARY debug: type a size in the input and the Credits button resizes live. Removed once the size is fixed.
-void addCreditsSizeDebug(CCNode* menuLayer) {
-    auto winSize = CCDirector::sharedDirector()->getWinSize();
-
-    float current = 1.f;
-    if (auto item = static_cast<CCMenuItemSpriteExtra*>(menuLayer->getChildByIDRecursive("newgrounds-button"))) {
-        if (auto normal = static_cast<CCSprite*>(item->getNormalImage())) current = normal->getScale();
-    }
-
-    auto label = CCLabelBMFont::create("Debug:", "bigFont.fnt");
-    label->setAnchorPoint(ccp(0.f, 1.f));
-    label->setPosition(ccp(winSize.width * 0.715f, winSize.height * 0.46f));
-    label->setScale(0.5f);
-    label->setID("credits-size-debug-label");
-    menuLayer->addChild(label, 999);
-
-    auto input = TextInput::create(80.f, "size");
-    input->setCommonFilter(CommonFilter::UFloat);
-    input->setMaxCharCount(6);
-    input->setAnchorPoint(ccp(0.f, 1.f));
-    input->setPosition(ccp(winSize.width * 0.715f, winSize.height * 0.46f - 24.f));
-    input->setScale(0.7f);
-    input->setID("credits-size-debug-input");
-    input->setString(fmt::format("{:.2f}", current));
-    input->setCallback([](std::string const& text) {
-        if (text.empty()) return;
-        char* end = nullptr;
-        float value = std::strtof(text.c_str(), &end);
-        if (end == text.c_str() || *end != '\0') return;
-        if (value < 0.05f || value > 5.f) return;
-
-        auto scene = CCDirector::sharedDirector()->getRunningScene();
-        if (!scene) return;
-        auto item = static_cast<CCMenuItemSpriteExtra*>(scene->getChildByIDRecursive("newgrounds-button"));
-        if (!item) return;
-        auto normal = static_cast<CCSprite*>(item->getNormalImage());
-        if (normal) normal->setScale(value);
-    });
-    menuLayer->addChild(input, 999);
 }
 
 // Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
@@ -155,7 +123,6 @@ class $modify(JLMenuLayer, MenuLayer) {
         if (auto creditsButton = replaceNewgroundsButton(this)) {
             creditsButton->setTarget(this, menu_selector(JLMenuLayer::onCreditsButton));
         }
-        addCreditsSizeDebug(this);
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;

@@ -88,6 +88,9 @@ namespace Credits {
         // switch the menu off before the page joins the scene, so its own back button stays active
         setMenusEnabled(scene, false);
 
+        // the page joins the scene only after the fade, so keep it alive until then
+        Ref<CCNode> pageRef = page;
+
         // the screen fades to black, the page appears and the black fades out
         auto cover = CCLayerColor::create(ccc4(0, 0, 0, 255), winSize.width, winSize.height);
         cover->setOpacity(0);
@@ -95,7 +98,7 @@ namespace Credits {
 
         cover->runAction(CCSequence::create(
             CCFadeTo::create(FADE_TIME, 255),
-            CallFuncExt::create([scene, page] { scene->addChild(page, CREDITS_Z); }),
+            CallFuncExt::create([scene, pageRef] { scene->addChild(pageRef, CREDITS_Z); }),
             CCFadeTo::create(FADE_TIME, 0),
             CallFuncExt::create([cover] { cover->removeFromParentAndCleanup(true); }),
             nullptr
