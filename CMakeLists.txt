@@ -35,9 +35,10 @@ include_directories(${simpleini_SOURCE_DIR})
 # assets/<file>:<C array name>
 set(INTRO_ASSETS
     "central-bg.png:INTRO_BG_PNG"
-    "intro-icon.png:INTRO_ICON_PNG"
+    "justland.png:INTRO_ICON_PNG"
     "vignette.png:INTRO_VIGNETTE_PNG"
     "introLog.json:INTRO_LOG_JSON"
+    "introMusic.ogg:INTRO_MUSIC_OGG"
 )
 set(INTRO_HEADER_CONTENT "#pragma once\n")
 foreach(asset IN LISTS INTRO_ASSETS)

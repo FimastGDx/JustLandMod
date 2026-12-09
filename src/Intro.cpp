@@ -8,6 +8,7 @@
 #include <Geode/modify/DialogObject.hpp>
 
 #include <algorithm>
+#include <fstream>
 
 namespace {
     constexpr auto SEEN_KEY = "intro-seen";
@@ -32,6 +33,38 @@ namespace {
         }
     }
 
+    constexpr auto MENU_MUSIC = "menuLoop.mp3";
+    constexpr float INTRO_MUSIC_VOLUME = 0.3f;
+
+    // FMOD plays from a file, so the embedded track is written to the mod's temp folder first
+    std::string introMusicPath() {
+        auto dir = Mod::get()->getTempDir();
+        (void)file::createDirectoryAll(dir).err();
+        auto path = dir / "introMusic.ogg";
+        std::ofstream out(path.string(), std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<char const*>(INTRO_MUSIC_OGG), sizeof(INTRO_MUSIC_OGG));
+        return path.string();
+    }
+
+    // the intro track on the background channel, at 30 % volume
+    void playIntroMusic() {
+        auto engine = FMODAudioEngine::sharedEngine();
+        if (!engine) return;
+        auto path = introMusicPath();
+        engine->playMusic(path.c_str(), true, 0.f, 0);
+        if (auto channel = engine->m_backgroundMusicChannel) {
+            channel->setPaused(false);
+            channel->setVolume(INTRO_MUSIC_VOLUME);
+        }
+    }
+
+    // the main menu track again
+    void restoreMenuMusic() {
+        auto engine = FMODAudioEngine::sharedEngine();
+        if (!engine) return;
+        engine->playMusic(MENU_MUSIC, true, 0.f, 0);
+    }
+
     // fades the intro out to black, removes it and brings the menu back
     void finishIntro() {
         Mod::get()->setSavedValue<bool>(SEEN_KEY, true);
@@ -54,7 +87,7 @@ namespace {
                 intro->removeFromParentAndCleanup(true);
                 s_intro = nullptr;
                 setMenusEnabled(scene, true);
-                setMenuMusicPaused(false);
+                restoreMenuMusic();
             }),
             CCFadeTo::create(FADE_TIME, 0),
             CallFuncExt::create([curtain] {
@@ -115,6 +148,7 @@ namespace {
         }
 
         s_dialogueActive = true;
+        playIntroMusic();
         auto layer = DialogLayer::createWithObjects(lines, 2);
         layer->updateChatPlacement(static_cast<DialogChatPlacement>(0)); // centre
 

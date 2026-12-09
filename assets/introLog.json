@@ -3,45 +3,47 @@
   "position": "center",
   "messages": [
     {
-      "name": "The Lumen",
-      "content": "Ты здесь впервые? <d030>Тише. <cs>Редко</c> кто сюда заглядывает.",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "О, ты всё-таки дошёл.<d050>\nПриветствую, <cy>игрок</c>.",
+      "customIcon": "justland.png"
     },
     {
-      "name": "The Lumen",
-      "content": "Это <cg>сервер</c>. <d030>Место, где уровни живут дольше, чем их создатели.",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "Я - <co>Феникс</c>. Страж и хранитель земель <co>JustLand</c>.<d030>\nСлежу за порядком <cc>с самого рождения этого проекта</c>.",
+      "customIcon": "justland.png",
+      "scale": 0.74
     },
     {
-      "name": "The Lumen",
-      "content": "<cb>Видишь темноту?</c><d030> Это <cr>не пустота</c>. Это уровни, которые ещё <co>никто не прошёл</c>.",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "Думаешь, эта игра - <#8aff73>просто квадраты и шипы</c>?<d050>\n<cr>Ошибаешься</c>. Это твоё <cp>испытание</c>.",
+      "customIcon": "justland.png"
     },
     {
-      "name": "The Lumen",
-      "content": "Здесь много кто оставлял след. <d030>Кто-то оставил <cy>рекорд</c>. <d030>Кто-то оставил <cf>комментарий</c>. <d030>Кто-то просто <cr>погиб</c> на третьем шипе.",
-      "customIcon": "191495.png",
-      "scale": 0.73
+      "name": "The Phoenix",
+      "content": "Тут будут падать <#ff6b6b>даже сильнейшие</c>.<d070> <s260><cx>Твоим нервным клеткам пизда</c></s>.<d060>  И не раз.",
+      "customIcon": "justland.png"
     },
     {
-      "name": "The Lumen",
-      "content": "Падать здесь <cg>нормально</c>. <d030>Важно, что ты <cy>возвращаешься к началу</c>.",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "Но <cy>настоящие</c> легенды <cg>не сдаются</c>.<d040>\nОни возрождаются из пепла. <d030>Как <cy>я</c>.",
+      "customIcon": "justland.png"
     },
     {
-      "name": "The Lumen",
-      "content": "Ты ничего <cg>не потеряешь</c>. <d050>Разве что <cx>терпение.</c>",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "<cg>Покажи</c> свой <cr>скилл</c>.<d030>\nА если устанешь страдать - залетай в нашу <cl>соцсеть</c>.",
+      "customIcon": "justland.png"
     },
     {
-      "name": "The Lumen",
-      "content": "<cd>Меню?</c><d070> Его здесь <cr>нет</c>. <d070>Вот оно, светится <cl>над тобой</c>.",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "Там сидят те, кто прошел через этот же <s110><cx>ад</c></s>.<d030>\nПлюс анархия в <cg>Майнкрафте</c> и катки в <#bd7d06>CS</c>.",
+      "customIcon": "justland.png",
+      "scale": 0.86
     },
     {
-      "name": "The Lumen",
-      "content": "<cy>Иди</c>. <d070>И пусть <cg>первый</c> уровень окажется не <s140><cx>последним</c></s>.",
-      "customIcon": "191495.png"
+      "name": "The Phoenix",
+      "content": "<i050>Один аккаунт на всё.</i><d150>\n<i050><cg>Добро пожаловать в</c> <#7eff61>JustLand</c>.</i><d150>\n<i050><cy>Не подведи</c>.</i>",
+      "customIcon": "justland.png",
+      "scale": 0.97
     }
   ]
 }
