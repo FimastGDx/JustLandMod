@@ -126,7 +126,7 @@ namespace {
         {"cl", 64, 200, 255},   // light blue
         {"cp", 200, 64, 255},   // purple
         {"cc", 64, 255, 255},   // cyan
-        {"cx", 255, 255, 255},  // white
+        {"cx", 255, 0, 0},      // bright red
     };
 
     // the closest fixed tag to an RGB color
