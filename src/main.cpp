@@ -1,11 +1,13 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/GeodeUI.hpp>
+#include <Geode/ui/TextInput.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
 
 using namespace geode::prelude;
 
 #include <SimpleIni.h>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <set>
 #include <string_view>
@@ -101,6 +103,47 @@ CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
     return item;
 }
 
+// TEMPORARY debug: type a size in the input and the Credits button resizes live. Removed once the size is fixed.
+void addCreditsSizeDebug(CCNode* menuLayer) {
+    auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+    float current = 1.f;
+    if (auto item = static_cast<CCMenuItemSpriteExtra*>(menuLayer->getChildByIDRecursive("newgrounds-button"))) {
+        if (auto normal = static_cast<CCSprite*>(item->getNormalImage())) current = normal->getScale();
+    }
+
+    auto label = CCLabelBMFont::create("Debug:", "bigFont.fnt");
+    label->setAnchorPoint(ccp(0.f, 1.f));
+    label->setPosition(ccp(winSize.width * 0.715f, winSize.height * 0.46f));
+    label->setScale(0.5f);
+    label->setID("credits-size-debug-label");
+    menuLayer->addChild(label, 999);
+
+    auto input = TextInput::create(80.f, "size");
+    input->setCommonFilter(CommonFilter::UFloat);
+    input->setMaxCharCount(6);
+    input->setAnchorPoint(ccp(0.f, 1.f));
+    input->setPosition(ccp(winSize.width * 0.715f, winSize.height * 0.46f - 24.f));
+    input->setScale(0.7f);
+    input->setID("credits-size-debug-input");
+    input->setString(fmt::format("{:.2f}", current));
+    input->setCallback([](std::string const& text) {
+        if (text.empty()) return;
+        char* end = nullptr;
+        float value = std::strtof(text.c_str(), &end);
+        if (end == text.c_str() || *end != '\0') return;
+        if (value < 0.05f || value > 5.f) return;
+
+        auto scene = CCDirector::sharedDirector()->getRunningScene();
+        if (!scene) return;
+        auto item = static_cast<CCMenuItemSpriteExtra*>(scene->getChildByIDRecursive("newgrounds-button"));
+        if (!item) return;
+        auto normal = static_cast<CCSprite*>(item->getNormalImage());
+        if (normal) normal->setScale(value);
+    });
+    menuLayer->addChild(input, 999);
+}
+
 // Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
 #include <Geode/modify/MenuLayer.hpp>
 class $modify(JLMenuLayer, MenuLayer) {
@@ -112,6 +155,7 @@ class $modify(JLMenuLayer, MenuLayer) {
         if (auto creditsButton = replaceNewgroundsButton(this)) {
             creditsButton->setTarget(this, menu_selector(JLMenuLayer::onCreditsButton));
         }
+        addCreditsSizeDebug(this);
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;

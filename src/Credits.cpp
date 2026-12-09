@@ -6,6 +6,7 @@ using namespace geode::prelude;
 
 namespace {
     constexpr int CREDITS_Z = 10000;
+    constexpr float FADE_TIME = 0.3f;
 
     CCLayer* s_page = nullptr;
 
@@ -45,7 +46,7 @@ namespace {
             auto winSize = CCDirector::sharedDirector()->getWinSize();
 
             auto title = CCLabelBMFont::create("JustLand Credits", "bigFont.fnt");
-            title->setScale(1.1f);
+            title->setScale(0.8f);
             title->setPosition(ccp(winSize.width / 2, winSize.height - 45.f));
             this->addChild(title, 1);
 
@@ -75,15 +76,29 @@ namespace {
 namespace Credits {
     void open() {
         if (s_page) return;
-        auto scene = CCDirector::sharedDirector()->getRunningScene();
+        auto director = CCDirector::sharedDirector();
+        auto scene = director->getRunningScene();
         if (!scene) return;
 
         auto page = CreditsPage::create();
         if (!page) return;
 
+        auto winSize = director->getWinSize();
         s_page = page;
         // switch the menu off before the page joins the scene, so its own back button stays active
         setMenusEnabled(scene, false);
-        scene->addChild(page, CREDITS_Z);
+
+        // the screen fades to black, the page appears and the black fades out
+        auto cover = CCLayerColor::create(ccc4(0, 0, 0, 255), winSize.width, winSize.height);
+        cover->setOpacity(0);
+        scene->addChild(cover, CREDITS_Z + 1);
+
+        cover->runAction(CCSequence::create(
+            CCFadeTo::create(FADE_TIME, 255),
+            CallFuncExt::create([scene, page] { scene->addChild(page, CREDITS_Z); }),
+            CCFadeTo::create(FADE_TIME, 0),
+            CallFuncExt::create([cover] { cover->removeFromParentAndCleanup(true); }),
+            nullptr
+        ));
     }
 }
