@@ -97,6 +97,20 @@ class $modify(JLMenuLayer, MenuLayer) {
     }
 };
 
+// Geode shows "Update downloaded" on the main menu after leaving the levels list; the mod skips that popup.
+#include <Geode/modify/FLAlertLayer.hpp>
+class $modify(JLHideGeodeUpdatePopup, FLAlertLayer) {
+    void show() {
+        bool isUpdatePopup = false;
+        findFirstChildRecursive<CCLabelBMFont>(this, [&isUpdatePopup](CCLabelBMFont* label) {
+            if (std::string(label->getString()) == "Update downloaded") isUpdatePopup = true;
+            return false;
+        });
+        if (isUpdatePopup) return;
+        FLAlertLayer::show();
+    }
+};
+
 #include <Geode/modify/LoadingLayer.hpp>
 class $modify(JLLoadingLayer, LoadingLayer) {
     bool init(bool fromReload) {
