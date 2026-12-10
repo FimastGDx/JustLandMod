@@ -86,7 +86,7 @@ void replaceLogoSprite(CCSprite* logo) {
 // The Newgrounds button at the bottom of the main menu becomes the Credits button (creditsBtn.png).
 // Scale picked in game with the temporary size tuning input; lift raises the button slightly.
 constexpr float CREDITS_BUTTON_SCALE = 1.42f;
-constexpr float CREDITS_BUTTON_LIFT = 4.f;
+constexpr float CREDITS_BUTTON_LIFT = 2.f;
 
 CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
     auto item = static_cast<CCMenuItemSpriteExtra*>(menuLayer->getChildByIDRecursive("newgrounds-button"));

@@ -1,6 +1,11 @@
 #include "Credits.hpp"
 
+#include "EmbeddedImage.hpp"
+#include "IntroAssets.hpp"
+
 #include <Geode/Geode.hpp>
+
+#include <algorithm>
 
 using namespace geode::prelude;
 
@@ -9,6 +14,67 @@ namespace {
     constexpr float FADE_TIME = 0.3f;
 
     CCLayer* s_page = nullptr;
+
+    struct CreditsCard {
+        unsigned char const* avatar;
+        size_t avatarSize;
+        char const* name;
+        char const* role;
+    };
+
+    CreditsCard const CREDITS_CARDS[] = {
+        { CREDITS_GLORIUS_PNG, sizeof(CREDITS_GLORIUS_PNG), "Glorius", "JustLand Owner & Main Developer" },
+        { CREDITS_FIMASTGD_PNG, sizeof(CREDITS_FIMASTGD_PNG), "FimastGD", "JustLand Co-Owner & GDPS Main Developer" },
+        { CREDITS_DECOLOCA_PNG, sizeof(CREDITS_DECOLOCA_PNG), "DecoLoca", "JustLand Co-Owner & Minecraft server main developer" },
+    };
+
+    // one card: the avatar on top, the name and the role in the gold font below
+    void addCard(CCNode* parent, CreditsCard const& info, float width, float x, float yCenter) {
+        auto name = CCLabelBMFont::create(info.name, "goldFont.fnt");
+        name->setAnchorPoint(ccp(0.5f, 0.5f));
+        name->setScale(0.55f);
+
+        auto role = CCLabelBMFont::create(info.role, "goldFont.fnt");
+        role->setAnchorPoint(ccp(0.5f, 0.5f));
+        role->setScale(0.4f);
+        role->setWidth(width * 0.86f);
+        role->setAlignment(kCCTextAlignmentCenter);
+
+        auto avatar = makeEmbeddedSprite(info.avatar, info.avatarSize);
+        float avatarSize = width * 0.42f;
+
+        constexpr float pad = 10.f;
+        float nameH = name->getContentSize().height * name->getScale();
+        float roleH = role->getContentSize().height * role->getScale();
+        float height = pad + avatarSize + 6.f + nameH + 4.f + roleH + pad;
+
+        auto card = CCNode::create();
+        card->setContentSize(CCSize(width, height));
+        card->setAnchorPoint(ccp(0.5f, 0.5f));
+        card->setPosition(ccp(x, yCenter));
+
+        if (auto panel = CCScale9Sprite::create("GJ_square01.png")) {
+            panel->setContentSize(CCSize(width, height));
+            panel->setPosition(ccp(width / 2.f, height / 2.f));
+            panel->setOpacity(200);
+            card->addChild(panel);
+        }
+
+        if (avatar) {
+            auto size = avatar->getContentSize();
+            avatar->setScale(avatarSize / std::max(size.width, size.height));
+            avatar->setPosition(ccp(width / 2.f, height - pad - avatarSize / 2.f));
+            card->addChild(avatar, 1);
+        }
+
+        name->setPosition(ccp(width / 2.f, pad + roleH + 4.f + nameH / 2.f));
+        card->addChild(name, 1);
+
+        role->setPosition(ccp(width / 2.f, pad + roleH / 2.f));
+        card->addChild(role, 1);
+
+        parent->addChild(card);
+    }
 
     // the main menu underneath is switched off while the credits page is open
     void setMenusEnabled(CCNode* node, bool enabled) {
@@ -49,6 +115,16 @@ namespace {
             title->setScale(0.8f);
             title->setPosition(ccp(winSize.width / 2, winSize.height - 45.f));
             this->addChild(title, 1);
+
+            // three cards in a row
+            float margin = winSize.width * 0.05f;
+            float gap = winSize.width * 0.025f;
+            float cardWidth = (winSize.width - margin * 2.f - gap * 2.f) / 3.f;
+            float rowY = winSize.height * 0.40f;
+            for (size_t i = 0; i < sizeof(CREDITS_CARDS) / sizeof(CREDITS_CARDS[0]); i++) {
+                float x = margin + cardWidth / 2.f + i * (cardWidth + gap);
+                addCard(this, CREDITS_CARDS[i], cardWidth, x, rowY);
+            }
 
             // back to the main menu
             CCNode* backNode = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
