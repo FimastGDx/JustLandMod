@@ -173,7 +173,7 @@ namespace {
 
         geode::async::spawn(
             web::WebRequest().get(url),
-            [url, onReady = std::move(onReady)](web::WebResponse response) {
+            [url, onReady = std::move(onReady)](web::WebResponse response) mutable {
                 if (!response.ok()) return;
                 auto texture = textureFromBytes(response.data());
                 if (!texture) return;
