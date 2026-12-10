@@ -187,7 +187,7 @@ namespace {
     CCNode* arrowSprite(bool flipped) {
         CCNode* node = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
         if (!node) node = makeEmbeddedSprite(NEWS_ARROW_PNG, sizeof(NEWS_ARROW_PNG));
-        if (!node) return ButtonSprite::create(flipped ? ">" : "<", "bigFont.fnt", "GJ_button_01.png", 0.7f);
+        if (!node) return ButtonSprite::create(flipped ? "<" : ">", "bigFont.fnt", "GJ_button_01.png", 0.7f);
         if (auto sprite = typeinfo_cast<CCSprite*>(node)) sprite->setFlipX(flipped);
         return node;
     }
@@ -196,8 +196,9 @@ namespace {
     public:
         static NewsPopupLayer* create() {
             auto winSize = CCDirector::sharedDirector()->getWinSize();
-            float width = std::min(winSize.width * 0.86f, 440.f);
-            float height = std::min(winSize.height * 0.88f, 300.f);
+            // a big but still screen-friendly popup on every aspect ratio
+            float width = std::min(winSize.width * 0.80f, 420.f);
+            float height = std::min(winSize.height * 0.78f, 270.f);
 
             auto ret = new NewsPopupLayer();
             if (ret->init(width, height)) {
@@ -216,37 +217,34 @@ namespace {
             m_popupH = height;
             setTitle("News", "goldFont.fnt", 0.8f, 16.f);
 
-            float winWidth = CCDirector::sharedDirector()->getWinSize().width;
-            float top = m_popupH / 2.f;
+            // Popup keeps m_mainLayer centered on the screen with its own size,
+            // so its children are positioned from the popup's bottom-left corner
+            CCPoint center = ccp(m_popupW / 2.f, m_popupH / 2.f);
 
+            // page counter between the arrows at the bottom, like RobTop's news
             m_pageLabel = CCLabelBMFont::create("", "bigFont.fnt");
             m_pageLabel->setScale(0.5f);
-            m_pageLabel->setAnchorPoint(ccp(1.f, 0.5f));
-            m_pageLabel->setPosition(ccp(m_popupW / 2.f - 16.f, top - 15.f));
+            m_pageLabel->setAnchorPoint(ccp(0.5f, 0.5f));
+            m_pageLabel->setPosition(ccp(m_popupW / 2.f, 20.f));
             m_mainLayer->addChild(m_pageLabel, 2);
 
-            // darker inner panel for the post itself
-            m_panelW = m_popupW - 16.f;
-            m_panelTop = top - 34.f;
-            m_panelH = m_popupH - 44.f;
-            auto panel = CCScale9Sprite::create("GJ_square02.png");
-            if (!panel) panel = CCScale9Sprite::create("GJ_square01.png");
-            if (panel) {
-                panel->setContentSize(CCSize(m_panelW, m_panelH));
-                panel->setPosition(ccp(0.f, m_panelTop - m_panelH / 2.f));
-                m_mainLayer->addChild(panel, 1);
-            }
+            // text area, in coordinates relative to the middle of the popup;
+            // the bottom 44 units are kept for the paging arrows
+            m_contentLeft = -m_popupW / 2.f + 18.f;
+            m_contentWidth = m_popupW - 36.f;
+            m_contentTop = m_popupH / 2.f - 34.f;
+            m_contentBottom = -m_popupH / 2.f + 44.f;
 
             m_content = CCNode::create();
+            m_content->setPosition(center);
             m_mainLayer->addChild(m_content, 3);
 
-            // arrows just outside the popup, on both sides
-            float sideX = std::min(m_popupW / 2.f + 22.f, winWidth / 2.f - 12.f);
-            m_prev = CCMenuItemSpriteExtra::create(arrowSprite(false), this, menu_selector(NewsPopupLayer::onPrev));
-            m_prev->setPosition(ccp(-sideX, 0.f));
+            // page arrows in the bottom corners of the popup, like RobTop's news
+            m_prev = CCMenuItemSpriteExtra::create(arrowSprite(true), this, menu_selector(NewsPopupLayer::onPrev));
+            m_prev->setPosition(ccp(30.f, 20.f));
             m_prev->setScale(0.7f);
-            m_next = CCMenuItemSpriteExtra::create(arrowSprite(true), this, menu_selector(NewsPopupLayer::onNext));
-            m_next->setPosition(ccp(sideX, 0.f));
+            m_next = CCMenuItemSpriteExtra::create(arrowSprite(false), this, menu_selector(NewsPopupLayer::onNext));
+            m_next->setPosition(ccp(m_popupW - 30.f, 20.f));
             m_next->setScale(0.7f);
             m_navMenu = CCMenu::create();
             m_navMenu->addChild(m_prev);
@@ -327,18 +325,14 @@ namespace {
         }
 
     private:
-        float contentLeft() const {
-            return -m_panelW / 2.f + 16.f;
-        }
-
-        float contentWidth() const {
-            return m_panelW - 32.f;
+        float contentCenterY() const {
+            return (m_contentTop + m_contentBottom) / 2.f;
         }
 
         void addCenterLabel(std::string const& text) {
             auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
             label->setScale(0.6f);
-            label->setPosition(ccp(0.f, m_panelTop - m_panelH / 2.f));
+            label->setPosition(ccp(0.f, contentCenterY()));
             m_content->addChild(label, 1);
         }
 
@@ -347,22 +341,23 @@ namespace {
             auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(NewsPopupLayer::onRetry));
             auto menu = CCMenu::create();
             menu->addChild(button);
-            menu->setPosition(ccp(0.f, m_panelTop - m_panelH / 2.f - 46.f));
+            menu->setPosition(ccp(0.f, contentCenterY() - 46.f));
             m_content->addChild(menu, 1);
         }
 
         // date line, title, text blocks, then one image or video preview
         void buildEntry(NewsEntry const& entry) {
-            float left = contentLeft();
-            float width = contentWidth();
-            float y = m_panelTop - 12.f;
+            float left = m_contentLeft;
+            float width = m_contentWidth;
+            float y = m_contentTop;
 
             if (!entry.subtitle.empty()) {
                 auto label = CCLabelBMFont::create(entry.subtitle.c_str(), "bigFont.fnt");
                 label->setAnchorPoint(ccp(0.f, 1.f));
                 label->setScale(0.4f);
                 label->setColor(ccc3(255, 170, 60));
-                label->setWidth(width);
+                // setWidth works in unscaled text units, so divide by the scale
+                label->setWidth(width / 0.4f);
                 label->setAlignment(kCCTextAlignmentLeft);
                 label->setPosition(ccp(left, y));
                 m_content->addChild(label, 1);
@@ -373,7 +368,7 @@ namespace {
                 auto label = CCLabelBMFont::create(entry.title.c_str(), "bigFont.fnt");
                 label->setAnchorPoint(ccp(0.f, 1.f));
                 label->setScale(0.6f);
-                label->setWidth(width);
+                label->setWidth(width / 0.6f);
                 label->setAlignment(kCCTextAlignmentLeft);
                 label->setPosition(ccp(left, y));
                 m_content->addChild(label, 1);
@@ -385,7 +380,7 @@ namespace {
                 auto label = CCLabelBMFont::create(block.text.c_str(), "bigFont.fnt");
                 label->setAnchorPoint(ccp(0.f, 1.f));
                 label->setScale(0.5f);
-                label->setWidth(width);
+                label->setWidth(width / 0.5f);
                 label->setAlignment(kCCTextAlignmentLeft);
                 label->setPosition(ccp(left, y));
                 m_content->addChild(label, 1);
@@ -393,7 +388,7 @@ namespace {
             }
 
             float mediaTop = y - 4.f;
-            float maxH = mediaTop - (m_panelTop - m_panelH) - 12.f;
+            float maxH = mediaTop - m_contentBottom - 8.f;
             if (maxH < 30.f) return;
 
             for (auto const& block : entry.blocks) {
@@ -482,9 +477,10 @@ namespace {
         CCLabelBMFont* m_pageLabel = nullptr;
         float m_popupW = 0.f;
         float m_popupH = 0.f;
-        float m_panelW = 0.f;
-        float m_panelH = 0.f;
-        float m_panelTop = 0.f;
+        float m_contentLeft = 0.f;
+        float m_contentWidth = 0.f;
+        float m_contentTop = 0.f;
+        float m_contentBottom = 0.f;
         int m_index = 0;
         int m_token = 0;
         std::string m_mediaUrl;
