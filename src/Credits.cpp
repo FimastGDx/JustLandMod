@@ -4,6 +4,7 @@
 #include "IntroAssets.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/ui/NineSlice.hpp>
 
 #include <algorithm>
 
@@ -54,10 +55,15 @@ namespace {
         card->setAnchorPoint(ccp(0.5f, 0.5f));
         card->setPosition(ccp(x, yCenter));
 
-        if (auto panel = CCScale9Sprite::create("GJ_square01.png")) {
+        // same background as Geode's own dark purple popups
+        if (auto panel = NineSlice::create("geode.loader/GE_square01.png")) {
             panel->setContentSize(CCSize(width, height));
             panel->setPosition(ccp(width / 2.f, height / 2.f));
-            // neutral gray card
+            card->addChild(panel);
+        }
+        else if (auto panel = CCScale9Sprite::create("GJ_square01.png")) {
+            panel->setContentSize(CCSize(width, height));
+            panel->setPosition(ccp(width / 2.f, height / 2.f));
             panel->setColor(ccc3(150, 150, 150));
             panel->setOpacity(200);
             card->addChild(panel);
@@ -91,9 +97,31 @@ namespace {
         auto page = s_page;
         if (!page) return;
         s_page = nullptr;
+
         auto scene = page->getParent();
-        page->removeFromParentAndCleanup(true);
-        if (scene) setMenusEnabled(scene, true);
+        if (!scene) {
+            page->removeFromParentAndCleanup(true);
+            return;
+        }
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        // fade out the same way the page fades in: black in, page gone, black out
+        auto cover = CCLayerColor::create(ccc4(0, 0, 0, 255), winSize.width, winSize.height);
+        cover->setOpacity(0);
+        scene->addChild(cover, CREDITS_Z + 2);
+
+        Ref<CCNode> pageRef = page;
+        cover->runAction(CCSequence::create(
+            CCFadeTo::create(FADE_TIME, 255),
+            CallFuncExt::create([scene, pageRef] { pageRef->removeFromParentAndCleanup(true); }),
+            CCFadeTo::create(FADE_TIME, 0),
+            CallFuncExt::create([scene, cover] {
+                setMenusEnabled(scene, true);
+                cover->removeFromParentAndCleanup(true);
+            }),
+            nullptr
+        ));
     }
 
     class CreditsPage : public CCLayerGradient {
