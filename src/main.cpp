@@ -13,6 +13,7 @@ using namespace geode::prelude;
 #include "LevelSync.hpp"
 #include "Intro.hpp"
 #include "Credits.hpp"
+#include "News.hpp"
 #include "EmbeddedImage.hpp"
 #include "IntroAssets.hpp"
 #include "MainLogoData.hpp"
@@ -133,6 +134,11 @@ class $modify(JLMenuLayer, MenuLayer) {
 
     void onCreditsButton(CCObject*) {
         Credits::open();
+    }
+
+    // the game's own news feed is replaced by the GDPS one
+    void onNews(CCObject* sender) {
+        News::open();
     }
 };
 
