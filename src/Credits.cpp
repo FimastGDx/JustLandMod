@@ -30,7 +30,8 @@ namespace {
 
     // one card: the avatar on top, the name and the role in the gold font below
     void addCard(CCNode* parent, CreditsCard const& info, float width, float x, float yCenter) {
-        auto name = CCLabelBMFont::create(info.name, "goldFont.fnt");
+        // the nickname uses the standard white Pusab font, the role below stays gold
+        auto name = CCLabelBMFont::create(info.name, "bigFont.fnt");
         name->setAnchorPoint(ccp(0.5f, 0.5f));
         name->setScale(0.55f);
 
@@ -56,6 +57,8 @@ namespace {
         if (auto panel = CCScale9Sprite::create("GJ_square01.png")) {
             panel->setContentSize(CCSize(width, height));
             panel->setPosition(ccp(width / 2.f, height / 2.f));
+            // neutral gray card
+            panel->setColor(ccc3(150, 150, 150));
             panel->setOpacity(200);
             card->addChild(panel);
         }
