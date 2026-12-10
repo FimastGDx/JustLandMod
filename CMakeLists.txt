@@ -43,6 +43,8 @@ set(INTRO_ASSETS
     "glorius.png:CREDITS_GLORIUS_PNG"
     "fimastgd.png:CREDITS_FIMASTGD_PNG"
     "decoloca.png:CREDITS_DECOLOCA_PNG"
+    "playBtn.png:NEWS_PLAY_PNG"
+    "newsArrow.png:NEWS_ARROW_PNG"
 )
 set(INTRO_HEADER_CONTENT "#pragma once\n")
 foreach(asset IN LISTS INTRO_ASSETS)
