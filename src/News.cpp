@@ -1,88 +1,91 @@
 #include "News.hpp"
 
-#include "EmbeddedImage.hpp"
-#include "IntroAssets.hpp"
-
 #include <Geode/Geode.hpp>
-#include <Geode/ui/Label.hpp>
-#include <Geode/ui/MDTextArea.hpp>
-#include <Geode/ui/Popup.hpp>
-#include <Geode/ui/ScrollLayer.hpp>
+#include <Geode/modify/MusicDownloadManager.hpp>
 #include <Geode/utils/async.hpp>
+#include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace geode::prelude;
 
+// The news feed is rendered by the game's own NewsPopup. The mod only:
+//  * downloads the GDPS feed and puts it into MusicDownloadManager's news
+//    fields, which the original popup reads (and copies into its own pages);
+//  * serves the feed's images into the game's news image folder, then asks
+//    the open popup to redraw, the same way the game's downloader would;
+//  * blocks RobTop's own feed download/parsing, so it can never replace ours.
+// Everything else (layout, paging, scrolling, title fonts, color tags, the
+// YouTube alert and the unread badge) stays the game's original code.
 namespace {
     constexpr auto NEWS_URL = "https://gdps.justland.fun/getNews";
 
-    // the id of the newest news item the player has already opened;
-    // same name as the game's own field so it means the same thing
+    // the id of the newest post the player has opened; the same value the
+    // game keeps in GameManager::m_newsLastReadID
     constexpr auto NEWS_LAST_READ_KEY = "newsLastReadID";
 
-    struct NewsBlock {
-        enum class Type {
+    // the last successfully downloaded feed, so posts stay visible offline
+    constexpr auto NEWS_CACHE_FILE = "news_feed.json";
+
+    using Clock = std::chrono::steady_clock;
+
+    struct FeedBlock {
+        enum class Kind {
             Text,
             Image,
             Video,
         };
-        Type type = Type::Text;
+        Kind kind = Kind::Text;
         std::string text;
         std::string url;
-        std::string image;
     };
 
-    struct NewsEntry {
+    struct FeedEntry {
         int id = 0;
         std::string title;
         std::string subtitle;
-        std::vector<NewsBlock> blocks;
+        std::vector<FeedBlock> blocks;
     };
 
-    enum class FetchState {
+    struct ImageSource {
+        std::string url;
+        // YouTube does not always have maxresdefault; used when the first
+        // URL does not resolve
+        std::string fallback;
+    };
+
+    enum class State {
         Idle,
         Loading,
         Ready,
         Failed,
     };
 
-    geode::async::TaskHolder<web::WebResponse> s_requests;
-    std::vector<NewsEntry> s_entries;
-    FetchState s_state = FetchState::Idle;
-
-    class NewsPopupLayer;
-    NewsPopupLayer* s_popup = nullptr;
-
-    // decoded images, kept for the session so paging back and forth is instant
-    std::map<std::string, Ref<CCTexture2D>> s_textures;
+    State s_state = State::Idle;
+    std::vector<FeedEntry> s_feed;
+    std::map<std::string, ImageSource> s_imageSources;
+    std::set<std::string> s_activeDownloads;
+    geode::async::TaskHolder<web::WebResponse> s_feedRequest;
+    Clock::time_point s_lastAttempt{};
+    Clock::time_point s_lastSuccess{};
+    bool s_cacheLoaded = false;
 
     void startFetch();
 
-    int lastReadNewsId() {
-        return Mod::get()->getSavedValue<int>(NEWS_LAST_READ_KEY, 0);
-    }
-
-    // newest item in the feed; also the feed's version, like MusicDownloadManager's feed version
-    int latestNewsId() {
-        int latest = 0;
-        for (auto const& entry : s_entries) latest = std::max(latest, entry.id);
-        return latest;
-    }
-
-    void refreshMenuBadge() {
-        auto scene = CCDirector::sharedDirector()->getRunningScene();
-        if (!scene) return;
-        if (auto menu = findFirstChildRecursive<MenuLayer>(scene, [](MenuLayer*) { return true; })) {
-            // hooks the game's own MenuLayer::updateNewsBadge
-            menu->updateNewsBadge();
-        }
+    bool inCooldown(Clock::time_point since, int seconds) {
+        if (since == Clock::time_point{}) return false;
+        return Clock::now() - since < std::chrono::seconds(seconds);
     }
 
     std::string stringField(matjson::Value obj, char const* key) {
@@ -95,7 +98,12 @@ namespace {
         return static_cast<int>(obj[key].asDouble().unwrapOr(0.0));
     }
 
-    void parseBlocks(matjson::Value const& item, NewsEntry& entry) {
+    std::string cleanText(std::string text) {
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    }
+
+    void parseBlocks(matjson::Value const& item, FeedEntry& entry) {
         if (item.contains("blocks")) {
             auto blocksValue = item["blocks"];
             if (blocksValue.isArray()) {
@@ -103,16 +111,23 @@ namespace {
                 if (array.isErr()) return;
                 for (auto const& blockValue : array.unwrap()) {
                     if (!blockValue.isObject()) continue;
-                    NewsBlock block;
+                    FeedBlock block;
                     auto type = stringField(blockValue, "type");
-                    if (type == "image") block.type = NewsBlock::Type::Image;
-                    else if (type == "video") block.type = NewsBlock::Type::Video;
-                    else block.type = NewsBlock::Type::Text;
-                    block.text = stringField(blockValue, "text");
-                    block.url = stringField(blockValue, "url");
-                    block.image = stringField(blockValue, "image");
-                    if (block.type == NewsBlock::Type::Text && block.text.empty()) continue;
-                    if (block.type != NewsBlock::Type::Text && block.url.empty() && block.image.empty()) continue;
+                    std::string url = stringField(blockValue, "url");
+                    if (url.empty()) url = stringField(blockValue, "image");
+                    if (type == "image" && !url.empty()) {
+                        block.kind = FeedBlock::Kind::Image;
+                        block.url = std::move(url);
+                    }
+                    else if (type == "video" && !url.empty()) {
+                        block.kind = FeedBlock::Kind::Video;
+                        block.url = std::move(url);
+                    }
+                    else {
+                        block.kind = FeedBlock::Kind::Text;
+                        block.text = cleanText(stringField(blockValue, "text"));
+                        if (block.text.empty()) continue;
+                    }
                     entry.blocks.push_back(std::move(block));
                 }
                 if (!entry.blocks.empty()) return;
@@ -120,17 +135,17 @@ namespace {
         }
 
         // older feeds only have a plain body
-        auto body = stringField(item, "body");
+        auto body = cleanText(stringField(item, "body"));
         if (!body.empty()) {
-            NewsBlock block;
-            block.type = NewsBlock::Type::Text;
-            block.text = body;
+            FeedBlock block;
+            block.kind = FeedBlock::Kind::Text;
+            block.text = std::move(body);
             entry.blocks.push_back(std::move(block));
         }
     }
 
     // accepts either a bare array of entries or { "items": [ ... ] }
-    bool parseEntries(std::string const& text, std::vector<NewsEntry>& out) {
+    bool parseFeed(std::string const& text, std::vector<FeedEntry>& out) {
         auto parsed = matjson::parse(text);
         if (parsed.isErr()) return false;
         auto json = parsed.unwrap();
@@ -155,7 +170,7 @@ namespace {
         out.clear();
         for (auto const& item : items) {
             if (!item.isObject()) continue;
-            NewsEntry entry;
+            FeedEntry entry;
             entry.id = intField(item, "id");
             entry.title = stringField(item, "title");
             entry.subtitle = stringField(item, "subtitle");
@@ -166,519 +181,391 @@ namespace {
         return true;
     }
 
-    // the preview image of a YouTube link
-    std::string youTubeThumbnail(std::string const& url) {
+    // the YouTube video id of a watch/short/embed link
+    std::string youTubeId(std::string const& url) {
         std::string id;
         if (auto pos = url.find("v="); pos != std::string::npos) {
             id = url.substr(pos + 2);
-            if (auto amp = id.find('&'); amp != std::string::npos) id.resize(amp);
         }
         else if (auto pos = url.find("youtu.be/"); pos != std::string::npos) {
             id = url.substr(pos + 9);
-            if (auto cut = id.find_first_of("?&#"); cut != std::string::npos) id.resize(cut);
         }
-        if (id.empty()) return "";
-        return fmt::format("https://img.youtube.com/vi/{}/hqdefault.jpg", id);
+        else if (auto pos = url.find("/embed/"); pos != std::string::npos) {
+            id = url.substr(pos + 7);
+        }
+        else if (auto pos = url.find("/shorts/"); pos != std::string::npos) {
+            id = url.substr(pos + 8);
+        }
+        if (auto cut = id.find_first_of("?&#/"); cut != std::string::npos) {
+            id.resize(cut);
+        }
+        // keep only the characters a video id is made of
+        std::string clean;
+        for (char c : id) {
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') clean += c;
+        }
+        return clean;
     }
 
-    CCTexture2D* textureFromBytes(geode::ByteVector const& bytes) {
-        if (bytes.empty()) return nullptr;
-        auto image = new CCImage();
-        image->autorelease();
-        if (!image->initWithImageData(const_cast<unsigned char*>(bytes.data()), static_cast<int>(bytes.size()))) {
-            return nullptr;
+    // file extension of a URL, restricted to what the game can decode; the
+    // news images are saved with the key as their file name, so it needs one
+    std::string urlExtension(std::string const& url) {
+        auto clean = url.substr(0, url.find_first_of("?#"));
+        auto slash = clean.find_last_of('/');
+        auto dot = clean.find_last_of('.');
+        if (dot != std::string::npos && (slash == std::string::npos || dot > slash) && dot + 1 < clean.size()) {
+            std::string ext = clean.substr(dot + 1);
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            if (ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "gif" || ext == "bmp" || ext == "webp") {
+                return "." + ext;
+            }
         }
-        auto texture = new CCTexture2D();
-        texture->autorelease();
-        if (!texture->initWithImage(image)) return nullptr;
-        return texture;
+        return ".png";
     }
 
-    using TextureCallback = geode::Function<void(CCTexture2D*)>;
+    uint32_t urlHash(std::string const& url) {
+        uint32_t hash = 2166136261u;
+        for (unsigned char c : url) {
+            hash ^= c;
+            hash *= 16777619u;
+        }
+        return hash;
+    }
 
-    void requestTexture(std::string const& url, TextureCallback onReady) {
-        if (url.empty()) {
-            onReady(nullptr);
+    // the game keeps news images as plain files named after the block's image
+    // key, so the key carries a hash of the URL too: a changed picture gets a
+    // new file instead of a stale cached texture
+    std::string imageKeyFor(int newsId, std::string const& url, std::string const& extension = "") {
+        auto ext = extension.empty() ? urlExtension(url) : extension;
+        return fmt::format("jl_{}_{:08x}{}", newsId, urlHash(url), ext);
+    }
+
+    uint32_t be32(ByteSpan data, size_t offset) {
+        return (uint32_t(data[offset]) << 24) | (uint32_t(data[offset + 1]) << 16) |
+               (uint32_t(data[offset + 2]) << 8) | uint32_t(data[offset + 3]);
+    }
+
+    uint32_t le32(ByteSpan data, size_t offset) {
+        return uint32_t(data[offset]) | (uint32_t(data[offset + 1]) << 8) |
+               (uint32_t(data[offset + 2]) << 16) | (uint32_t(data[offset + 3]) << 24);
+    }
+
+    uint32_t le16(ByteSpan data, size_t offset) {
+        return uint32_t(data[offset]) | (uint32_t(data[offset + 1]) << 8);
+    }
+
+    uint32_t be16(ByteSpan data, size_t offset) {
+        return (uint32_t(data[offset]) << 8) | uint32_t(data[offset + 1]);
+    }
+
+    // the image's real pixel size, read from its header; the original popup
+    // uses the block's width/height to keep the aspect ratio
+    bool imageDimensions(ByteSpan data, int& width, int& height) {
+        auto n = data.size();
+        if (n >= 24 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') {
+            width = static_cast<int>(be32(data, 16));
+            height = static_cast<int>(be32(data, 20));
+            return width > 0 && height > 0;
+        }
+        if (n >= 10 && std::memcmp(data.data(), "GIF8", 4) == 0) {
+            width = static_cast<int>(le16(data, 6));
+            height = static_cast<int>(le16(data, 8));
+            return width > 0 && height > 0;
+        }
+        if (n >= 26 && data[0] == 'B' && data[1] == 'M') {
+            width = static_cast<int>(le32(data, 18));
+            int rawHeight = static_cast<int>(le32(data, 22));
+            height = rawHeight < 0 ? -rawHeight : rawHeight;
+            return width > 0 && height > 0;
+        }
+        if (n >= 4 && data[0] == 0xFF && data[1] == 0xD8) {
+            size_t i = 2;
+            while (i + 4 <= n) {
+                if (data[i] != 0xFF) {
+                    ++i;
+                    continue;
+                }
+                auto marker = data[i + 1];
+                if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+                    i += 2;
+                    continue;
+                }
+                auto length = be16(data, i + 2);
+                if (length < 2) break;
+                if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                    if (i + 9 > n) break;
+                    height = static_cast<int>(be16(data, i + 5));
+                    width = static_cast<int>(be16(data, i + 7));
+                    return width > 0 && height > 0;
+                }
+                i += 2 + length;
+            }
+            return false;
+        }
+        if (n >= 30 && std::memcmp(data.data(), "RIFF", 4) == 0 && std::memcmp(data.data() + 8, "WEBP", 4) == 0 &&
+            std::memcmp(data.data() + 12, "VP8X", 4) == 0) {
+            width = 1 + static_cast<int>(data[24] | (data[25] << 8) | (data[26] << 16));
+            height = 1 + static_cast<int>(data[27] | (data[28] << 8) | (data[29] << 16));
+            return width > 0 && height > 0;
+        }
+        return false;
+    }
+
+    bool cachedImageDimensions(std::string const& key, int& width, int& height) {
+        auto mgr = MusicDownloadManager::sharedState();
+        if (!mgr) return false;
+        auto path = mgr->pathForNewsImage(key);
+        auto data = file::readBinary(path.c_str());
+        if (data.isErr()) return false;
+        return imageDimensions(data.unwrap(), width, height);
+    }
+
+    NewsPopup* findOpenNewsPopup() {
+        auto scene = CCDirector::sharedDirector()->getRunningScene();
+        if (!scene) return nullptr;
+        return findFirstChildRecursive<NewsPopup>(scene, [](NewsPopup*) { return true; });
+    }
+
+    void setPopupStatus(NewsPopup* popup, char const* text) {
+        if (!popup || !popup->m_statusLabel) return;
+        popup->m_statusLabel->setString(text);
+    }
+
+    void refreshMenuBadge() {
+        auto scene = CCDirector::sharedDirector()->getRunningScene();
+        if (!scene) return;
+        if (auto menu = findFirstChildRecursive<MenuLayer>(scene, [](MenuLayer*) { return true; })) {
+            // the game's own MenuLayer::updateNewsBadge, reading
+            // MusicDownloadManager::hasUnreadNews()
+            menu->updateNewsBadge();
+        }
+    }
+
+    int latestNewsId() {
+        int latest = 0;
+        for (auto const& entry : s_feed) latest = std::max(latest, entry.id);
+        return latest;
+    }
+
+    // fills the manager's news fields; the original NewsPopup copies them into
+    // its pages and MusicDownloadManager::hasUnreadNews() drives the badge
+    void populateManager() {
+        auto mgr = MusicDownloadManager::sharedState();
+        if (!mgr) return;
+
+        std::vector<NewsItem> items;
+        s_imageSources.clear();
+
+        for (auto const& entry : s_feed) {
+            NewsItem item{};
+            item.m_id = entry.id;
+            item.m_title = entry.title;
+            item.m_subtitle = entry.subtitle;
+
+            for (auto const& source : entry.blocks) {
+                NewsBlock block{};
+                if (source.kind == FeedBlock::Kind::Text) {
+                    block.m_type = 0;
+                    block.m_text = source.text;
+                }
+                else if (source.kind == FeedBlock::Kind::Image) {
+                    auto key = imageKeyFor(entry.id, source.url);
+                    block.m_type = 1;
+                    block.m_imageKey = key;
+                    block.m_isVideo = false;
+                    // 16:9 until the picture is on disk; the real size is read
+                    // from the downloaded file and the page redraws with it
+                    block.m_imageWidth = 16;
+                    block.m_imageHeight = 9;
+                    int width = 0, height = 0;
+                    if (cachedImageDimensions(key, width, height)) {
+                        block.m_imageWidth = width;
+                        block.m_imageHeight = height;
+                    }
+                    s_imageSources[key] = ImageSource{source.url, ""};
+                }
+                else {
+                    auto videoId = youTubeId(source.url);
+                    if (videoId.empty()) continue;
+                    auto primary = fmt::format("https://img.youtube.com/vi/{}/maxresdefault.jpg", videoId);
+                    auto fallback = fmt::format("https://img.youtube.com/vi/{}/mqdefault.jpg", videoId);
+                    auto key = imageKeyFor(entry.id, primary, ".jpg");
+                    block.m_type = 1;
+                    block.m_imageKey = key;
+                    block.m_imageWidth = 16;
+                    block.m_imageHeight = 9;
+                    block.m_isVideo = true;
+                    // the original popup opens this URL after its own
+                    // "Watch this video on YouTube?" alert
+                    block.m_url = source.url;
+                    s_imageSources[key] = ImageSource{primary, fallback};
+                }
+                item.m_blocks.push_back(std::move(block));
+            }
+
+            if (item.m_title.empty() && item.m_blocks.empty()) continue;
+            items.push_back(std::move(item));
+        }
+
+        mgr->m_newsItems = std::move(items);
+        mgr->m_newsFeedVersion = latestNewsId();
+        mgr->m_latestNewsID = latestNewsId();
+        mgr->m_triedToLoadNewsFeed = true;
+    }
+
+    void persistLastRead() {
+        auto gameManager = GameManager::sharedState();
+        if (!gameManager) return;
+        Mod::get()->setSavedValue<int>(NEWS_LAST_READ_KEY, gameManager->m_newsLastReadID);
+    }
+
+    // the game keeps the read marker in GameManager, but the mod owns the feed,
+    // so the mod's persistent copy is the source of truth across launches
+    void applyLastRead() {
+        auto gameManager = GameManager::sharedState();
+        if (!gameManager) return;
+        gameManager->m_newsLastReadID = Mod::get()->getSavedValue<int>(NEWS_LAST_READ_KEY, 0);
+    }
+
+    void saveCachedFeed(std::string const& body) {
+        if (body.empty()) return;
+        auto dir = Mod::get()->getSaveDir();
+        if (auto err = file::createDirectoryAll(dir).err()) {
+            log::warn("news: could not create the save folder: {}", *err);
+        }
+        auto path = dir / NEWS_CACHE_FILE;
+        if (auto err = file::writeStringSafe(path, body).err()) {
+            log::warn("news: could not cache the feed: {}", *err);
+        }
+    }
+
+    void loadCachedFeed() {
+        if (s_cacheLoaded) return;
+        s_cacheLoaded = true;
+
+        auto path = Mod::get()->getSaveDir() / NEWS_CACHE_FILE;
+        auto text = file::readString(path);
+        if (text.isErr()) return;
+
+        std::vector<FeedEntry> entries;
+        if (!parseFeed(text.unwrap(), entries)) return;
+
+        s_feed = std::move(entries);
+        s_state = State::Ready;
+        populateManager();
+    }
+
+    // writes the picture where the game looks for news images, then lets the
+    // original popup redraw the page that shows it
+    void finishImageDownload(std::string const& key, ByteVector const& bytes) {
+        auto mgr = MusicDownloadManager::sharedState();
+        if (!mgr) return;
+
+        // the game's news folder is created by its own image downloader, which
+        // this hook replaces, so it has to be made here
+        auto folder = mgr->pathForNewsFolder();
+        if (auto err = file::createDirectoryAll(folder.c_str()).err()) {
+            log::warn("news: could not create the news folder: {}", *err);
+        }
+        auto path = mgr->pathForNewsImage(key);
+        if (auto err = file::writeBinarySafe(path.c_str(), bytes).err()) {
+            log::warn("news: could not save image {}: {}", key, *err);
+            s_activeDownloads.erase(key);
+            if (auto popup = findOpenNewsPopup()) popup->newsImageFailed(key);
             return;
         }
-        // a cache hit answers right away, so reopening the popup shows the media instantly
-        if (auto known = s_textures.find(url); known != s_textures.end()) {
-            onReady(known->second);
-            return;
+
+        int width = 0, height = 0;
+        if (imageDimensions(bytes, width, height)) {
+            auto apply = [&](std::vector<NewsItem>& items) {
+                for (auto& item : items) {
+                    for (auto& block : item.m_blocks) {
+                        if (!block.m_isVideo && block.m_imageKey == key) {
+                            block.m_imageWidth = width;
+                            block.m_imageHeight = height;
+                        }
+                    }
+                }
+            };
+            apply(mgr->m_newsItems);
+            if (auto popup = findOpenNewsPopup()) {
+                apply(popup->m_items);
+            }
         }
 
+        s_activeDownloads.erase(key);
+        if (auto popup = findOpenNewsPopup()) popup->newsImageDownloaded(key);
+    }
+
+    void requestImage(std::string const& key, std::string const& url, std::string const& fallback) {
         geode::async::spawn(
             web::WebRequest().get(url),
-            [url, onReady = std::move(onReady)](web::WebResponse response) mutable {
-                CCTexture2D* texture = nullptr;
-                if (response.ok()) texture = textureFromBytes(response.data());
-                if (texture) s_textures.emplace(url, texture);
-                onReady(texture);
+            [key, url, fallback](web::WebResponse response) mutable {
+                auto retryFallback = [&]() {
+                    if (!fallback.empty()) {
+                        requestImage(key, fallback, "");
+                    }
+                    else {
+                        s_activeDownloads.erase(key);
+                        if (auto popup = findOpenNewsPopup()) popup->newsImageFailed(key);
+                    }
+                };
+                if (!response.ok()) {
+                    log::warn("news: image {} failed ({})", url, response.code());
+                    retryFallback();
+                    return;
+                }
+                auto bytes = std::move(response).data();
+                if (bytes.empty()) {
+                    retryFallback();
+                    return;
+                }
+                finishImageDownload(key, bytes);
             }
         );
     }
 
-    // the page arrows; the game's own arrow frame when it exists
-    CCNode* arrowSprite(bool flipped) {
-        CCNode* node = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-        if (!node) node = makeEmbeddedSprite(NEWS_ARROW_PNG, sizeof(NEWS_ARROW_PNG));
-        if (!node) return ButtonSprite::create(flipped ? "<" : ">", "bigFont.fnt", "GJ_button_01.png", 0.7f);
-        if (auto sprite = typeinfo_cast<CCSprite*>(node)) sprite->setFlipX(flipped);
-        return node;
-    }
-
-    // the YouTube overlay the game itself uses on news video previews
-    CCNode* playBadgeSprite() {
-        if (auto frame = CCSprite::createWithSpriteFrameName("youtubePlayButton_001.png")) return frame;
-        return makeEmbeddedSprite(NEWS_PLAY_PNG, sizeof(NEWS_PLAY_PNG));
-    }
-
-    // the markdown parser treats a single newline as a soft break (a space):
-    // turn one "\n" into a hard break and a blank line into a paragraph break
-    std::string normalizeLines(std::string const& text) {
-        std::string out;
-        out.reserve(text.size() + 16);
-        size_t i = 0;
-        while (i < text.size()) {
-            char c = text[i];
-            if (c == '\r') {
-                i++;
-                continue;
-            }
-            if (c != '\n') {
-                out += c;
-                i++;
-                continue;
-            }
-            size_t run = 0;
-            while (i < text.size() && (text[i] == '\n' || text[i] == '\r')) {
-                if (text[i] == '\n') run++;
-                i++;
-            }
-            out += run > 1 ? "\n\n" : "  \n";
-        }
-        return out;
-    }
-
-    // RobTop's chat font in a small text area; the markdown renderer understands
-    // the game's color tags (<cg>, <cr>, ...) and wraps words for us
-    geode::MDTextArea* createBodyText(std::string const& text, float width) {
-        geode::MDConfig config;
-        if (auto font = geode::BitmapFont::load("chatFont.fnt")) {
-            config.setFontRegular(font);
-            config.setFontBold(font);
-            config.setFontItalic(font);
-            config.setFontBoldItalic(font);
-            config.setFontMono(font);
-        }
-        config.setFontScale(0.9f);
-        config.setParagraphSpacing(4.f);
-        return geode::MDTextArea::create(normalizeLines(text), width, config);
-    }
-
-    class NewsPopupLayer : public Popup {
-    public:
-        static NewsPopupLayer* create() {
-            auto winSize = CCDirector::sharedDirector()->getWinSize();
-            // a big but still screen-friendly popup on every aspect ratio
-            float width = std::min(winSize.width * 0.80f, 420.f);
-            float height = std::min(winSize.height * 0.78f, 270.f);
-
-            auto ret = new NewsPopupLayer();
-            if (ret->init(width, height)) {
-                ret->autorelease();
-                return ret;
-            }
-            delete ret;
-            return nullptr;
-        }
-
-        bool init(float width, float height) {
-            // Popup draws the normal brown GD popup background and the close button
-            if (!Popup::init(width, height)) return false;
-
-            m_popupW = width;
-            m_popupH = height;
-            setTitle("News", "goldFont.fnt", 0.8f, 16.f);
-
-            // Popup keeps m_mainLayer centered on the screen with its own size,
-            // so its children are positioned from the popup's bottom-left corner.
-            // The page arrows own the bottom strip, the title owns the top one.
-            m_scrollW = m_popupW - 36.f;
-            m_scrollH = m_popupH - 78.f;
-            m_scroll = ScrollLayer::create(CCSize(m_scrollW, m_scrollH));
-            m_scroll->setPosition(ccp(m_popupW / 2.f, 40.f + m_scrollH / 2.f));
-            m_mainLayer->addChild(m_scroll, 3);
-
-            // page counter between the arrows at the bottom, like RobTop's news
-            m_pageLabel = CCLabelBMFont::create("", "bigFont.fnt");
-            m_pageLabel->setScale(0.5f);
-            m_pageLabel->setAnchorPoint(ccp(0.5f, 0.5f));
-            m_pageLabel->setPosition(ccp(m_popupW / 2.f, 20.f));
-            m_mainLayer->addChild(m_pageLabel, 2);
-
-            // page arrows in the bottom corners of the popup, like RobTop's news
-            m_prev = CCMenuItemSpriteExtra::create(arrowSprite(true), this, menu_selector(NewsPopupLayer::onPrev));
-            m_prev->setPosition(ccp(30.f, 20.f));
-            m_prev->setScale(0.7f);
-            m_next = CCMenuItemSpriteExtra::create(arrowSprite(false), this, menu_selector(NewsPopupLayer::onNext));
-            m_next->setPosition(ccp(m_popupW - 30.f, 20.f));
-            m_next->setScale(0.7f);
-            m_navMenu = CCMenu::create();
-            m_navMenu->addChild(m_prev);
-            m_navMenu->addChild(m_next);
-            m_mainLayer->addChild(m_navMenu, 2);
-
-            rebuild();
-            return true;
-        }
-
-        void onClose(CCObject* sender) override {
-            m_closed = true;
-            if (s_popup == this) s_popup = nullptr;
-            Popup::onClose(sender);
-        }
-
-        void onPrev(CCObject*) {
-            if (m_index > 0) {
-                m_index--;
-                rebuild();
-            }
-        }
-
-        void onNext(CCObject*) {
-            if (static_cast<size_t>(m_index + 1) < s_entries.size()) {
-                m_index++;
-                rebuild();
-            }
-        }
-
-        void onRetry(CCObject*) {
-            if (s_state == FetchState::Loading) return;
-            s_state = FetchState::Idle;
-            startFetch();
-            rebuild();
-        }
-
-        void onMediaClick(CCObject*) {
-            if (!m_mediaUrl.empty()) geode::utils::web::openLinkInBrowser(m_mediaUrl);
-        }
-
-        // redraws the post area for the current fetch state and page
-        void rebuild() {
-            if (!m_scroll) return;
-
-            m_token++;
-            m_mediaUrl.clear();
-            m_mediaHolder = nullptr;
-            m_mediaTop = 0.f;
-            m_mediaHeight = 0.f;
-            m_layoutHeight = 0.f;
-            m_placements.clear();
-            m_scroll->m_contentLayer->removeAllChildrenWithCleanup(true);
-
-            m_index = std::clamp(m_index, 0, std::max(0, static_cast<int>(s_entries.size()) - 1));
-
-            if (m_pageLabel) m_pageLabel->setVisible(false);
-            if (m_navMenu) m_navMenu->setVisible(false);
-
-            if (s_state == FetchState::Idle || s_state == FetchState::Loading) {
-                showStatus("Loading news...", false);
-                return;
-            }
-            if (s_state == FetchState::Failed) {
-                showStatus("Could not load news.", true);
-                return;
-            }
-            if (s_entries.empty()) {
-                showStatus("No news yet.", false);
-                return;
-            }
-
-            buildEntry(s_entries[m_index]);
-
-            if (m_pageLabel) {
-                m_pageLabel->setString(fmt::format("{} of {}", m_index + 1, s_entries.size()).c_str());
-                m_pageLabel->setVisible(true);
-            }
-            if (m_navMenu) {
-                m_navMenu->setVisible(true);
-                bool hasPrev = m_index > 0;
-                bool hasNext = static_cast<size_t>(m_index + 1) < s_entries.size();
-                m_prev->setEnabled(hasPrev);
-                m_next->setEnabled(hasNext);
-                m_prev->setOpacity(hasPrev ? 255 : 110);
-                m_next->setOpacity(hasNext ? 255 : 110);
-            }
-
-            // the page is on screen: the news is read
-            int latest = latestNewsId();
-            if (latest > lastReadNewsId()) {
-                Mod::get()->setSavedValue<int>(NEWS_LAST_READ_KEY, latest);
-                refreshMenuBadge();
-            }
-        }
-
-    private:
-        struct Placement {
-            CCNode* node;
-            float x;
-            float top;
-        };
-
-        void showStatus(std::string const& text, bool retry) {
-            auto layer = m_scroll->m_contentLayer;
-            layer->setContentSize({ m_scrollW, m_scrollH });
-
-            auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
-            label->setScale(0.55f);
-            label->setPosition(ccp(m_scrollW / 2.f, m_scrollH / 2.f + (retry ? 24.f : 0.f)));
-            layer->addChild(label, 1);
-
-            if (retry) {
-                auto sprite = ButtonSprite::create("Retry", "bigFont.fnt", "GJ_button_01.png", 0.8f);
-                auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(NewsPopupLayer::onRetry));
-                auto menu = CCMenu::create();
-                menu->addChild(button);
-                menu->setPosition(ccp(m_scrollW / 2.f, m_scrollH / 2.f - 26.f));
-                layer->addChild(menu, 1);
-            }
-
-            m_scroll->scrollToTop();
-        }
-
-        // centered title and subtitle, the text blocks in the game's chat font,
-        // then one image or video preview; everything scrolls inside m_scroll
-        void buildEntry(NewsEntry const& entry) {
-            float W = m_scrollW;
-            float pad = 10.f;
-            float contentW = W - pad * 2.f;
-            float y = 6.f;
-
-            if (!entry.subtitle.empty()) {
-                auto label = CCLabelBMFont::create(entry.subtitle.c_str(), "bigFont.fnt");
-                label->setScale(0.45f);
-                label->setAlignment(kCCTextAlignmentCenter);
-                label->setAnchorPoint(ccp(0.5f, 1.f));
-                label->setWidth(contentW / 0.45f);
-                m_scroll->m_contentLayer->addChild(label, 1);
-                m_placements.push_back({ label, W / 2.f, y });
-                y += label->getContentSize().height * 0.45f + 3.f;
-            }
-
-            if (!entry.title.empty()) {
-                auto label = CCLabelBMFont::create(entry.title.c_str(), "bigFont.fnt");
-                label->setScale(0.65f);
-                label->setAlignment(kCCTextAlignmentCenter);
-                label->setAnchorPoint(ccp(0.5f, 1.f));
-                label->setWidth(contentW / 0.65f);
-                m_scroll->m_contentLayer->addChild(label, 1);
-                m_placements.push_back({ label, W / 2.f, y });
-                y += label->getContentSize().height * 0.65f + 8.f;
-            }
-
-            for (auto const& block : entry.blocks) {
-                if (block.type != NewsBlock::Type::Text) continue;
-                auto text = createBodyText(block.text, contentW);
-                if (!text) continue;
-                text->setAnchorPoint(ccp(0.5f, 1.f));
-                m_scroll->m_contentLayer->addChild(text, 1);
-                m_placements.push_back({ text, W / 2.f, y });
-                y += text->getContentSize().height + 5.f;
-            }
-
-            for (auto const& block : entry.blocks) {
-                if (block.type == NewsBlock::Type::Text) continue;
-                y += 4.f;
-                m_mediaTop = y;
-                // a video preview is shown at the usual 16:9 shape; an image takes
-                // a placeholder slot until its real aspect ratio is known
-                m_mediaHeight = block.type == NewsBlock::Type::Video ? contentW * 9.f / 16.f : contentW * 0.5f;
-                m_mediaHolder = CCNode::create();
-                // the holder's box must match the media slot so the content layer's
-                // culling keeps it visible while only part of it is on screen
-                m_mediaHolder->setAnchorPoint(ccp(0.5f, 1.f));
-                m_mediaHolder->setContentSize(CCSize(contentW, m_mediaHeight));
-                m_scroll->m_contentLayer->addChild(m_mediaHolder, 1);
-                m_placements.push_back({ m_mediaHolder, W / 2.f, y });
-                y += m_mediaHeight;
-                m_mediaBlock = block;
-
-                auto waiting = CCLabelBMFont::create("Loading image...", "bigFont.fnt");
-                waiting->setScale(0.4f);
-                waiting->setColor(ccc3(190, 190, 190));
-                waiting->setPosition(ccp(contentW / 2.f, m_mediaHeight / 2.f));
-                m_mediaHolder->addChild(waiting);
-                break;
-            }
-
-            m_layoutHeight = y + (m_mediaHolder ? 10.f : 6.f);
-
-            applyLayout();
-            m_scroll->scrollToTop();
-
-            if (m_mediaHolder) loadMedia();
-        }
-
-        void applyLayout() {
-            auto layer = m_scroll->m_contentLayer;
-            float H = std::max(m_layoutHeight, m_scrollH);
-            layer->setContentSize({ m_scrollW, H });
-            for (auto const& placement : m_placements) {
-                placement.node->setPosition(ccp(placement.x, H - placement.top));
-            }
-        }
-
-        // keeps the scroll position while the media slot changes height
-        void relayout() {
-            float offset = m_scroll->getScrollFromTop();
-            m_layoutHeight = m_mediaTop + m_mediaHeight + 10.f;
-            if (m_mediaHolder) {
-                m_mediaHolder->setContentSize(CCSize(m_scrollW - 20.f, m_mediaHeight));
-            }
-            applyLayout();
-            m_scroll->scrollToFromTop(offset);
-        }
-
-        void loadMedia() {
-            auto block = m_mediaBlock;
-            std::string imageUrl = block.image;
-            if (block.type == NewsBlock::Type::Video) {
-                auto thumbnail = youTubeThumbnail(block.url);
-                if (!thumbnail.empty()) imageUrl = thumbnail;
-            }
-            else if (imageUrl.empty()) {
-                // image blocks from the server carry their link in "url"
-                imageUrl = block.url;
-            }
-
-            Ref<NewsPopupLayer> self = this;
-            int token = m_token;
-            requestTexture(imageUrl, [self, token](CCTexture2D* texture) mutable {
-                if (!self || self->m_closed) return;
-                if (self->m_token != token) return;
-                self->showMedia(texture);
-            });
-        }
-
-        void showMedia(CCTexture2D* texture) {
-            auto holder = m_mediaHolder;
-            if (!holder || !holder->getParent()) return;
-
-            holder->removeAllChildrenWithCleanup(true);
-
-            float contentW = m_scrollW - 20.f;
-
-            if (!texture) {
-                auto label = CCLabelBMFont::create("Could not load image.", "bigFont.fnt");
-                label->setScale(0.4f);
-                label->setColor(ccc3(190, 190, 190));
-                label->setPosition(ccp(contentW / 2.f, m_mediaHeight / 2.f));
-                holder->addChild(label, 1);
-                return;
-            }
-
-            auto size = texture->getContentSize();
-            if (size.width <= 0.f || size.height <= 0.f) return;
-
-            if (m_mediaBlock.type == NewsBlock::Type::Video) {
-                // YouTube's hqdefault thumbnail puts a 16:9 picture in a 4:3 frame
-                // with black bars; crop them so the preview shows the actual video
-                float srcH = size.height;
-                if (srcH > size.width * 9.f / 16.f) srcH = size.width * 9.f / 16.f;
-
-                auto sprite = CCSprite::createWithTexture(texture);
-                sprite->setTextureRect(CCRect(
-                    0.f, (size.height - srcH) / 2.f, size.width, srcH
-                ));
-                float scale = contentW / size.width;
-                sprite->setScale(scale);
-                float h = srcH * scale;
-
-                if (std::abs(h - m_mediaHeight) > 0.5f) {
-                    m_mediaHeight = h;
-                    relayout();
-                }
-
-                m_mediaUrl = m_mediaBlock.url;
-
-                // a plain CCMenuItemSprite: pressing it must not play the
-                // CCMenuItemSpriteExtra zoom animation
-                auto item = CCMenuItemSprite::create(sprite, nullptr, this, menu_selector(NewsPopupLayer::onMediaClick));
-                item->setContentSize(CCSize(contentW, h));
-
-                if (auto badge = playBadgeSprite()) {
-                    auto badgeSize = badge->getContentSize();
-                    if (badgeSize.width > 0.f) {
-                        float targetW = std::min(contentW * 0.22f, 64.f);
-                        badge->setScale(targetW / badgeSize.width);
-                        badge->setPosition(ccp(contentW / 2.f, h / 2.f));
-                    }
-                    item->addChild(badge, 1);
-                }
-
-                auto menu = CCMenu::create();
-                menu->setPosition(ccp(contentW / 2.f, h / 2.f));
-                menu->addChild(item);
-                holder->addChild(menu, 1);
-                return;
-            }
-
-            auto sprite = CCSprite::createWithTexture(texture);
-            float scale = contentW / size.width;
-            float h = size.height * scale;
-            sprite->setScale(scale);
-            sprite->setAnchorPoint(ccp(0.5f, 1.f));
-
-            if (std::abs(h - m_mediaHeight) > 0.5f) {
-                m_mediaHeight = h;
-                relayout();
-            }
-            sprite->setPosition(ccp(contentW / 2.f, m_mediaHeight));
-            holder->addChild(sprite, 1);
-        }
-
-        ScrollLayer* m_scroll = nullptr;
-        CCMenu* m_navMenu = nullptr;
-        CCMenuItemSpriteExtra* m_prev = nullptr;
-        CCMenuItemSpriteExtra* m_next = nullptr;
-        CCLabelBMFont* m_pageLabel = nullptr;
-        float m_popupW = 0.f;
-        float m_popupH = 0.f;
-        float m_scrollW = 0.f;
-        float m_scrollH = 0.f;
-        float m_layoutHeight = 0.f;
-        float m_mediaTop = 0.f;
-        float m_mediaHeight = 0.f;
-        CCNode* m_mediaHolder = nullptr;
-        NewsBlock m_mediaBlock;
-        int m_index = 0;
-        int m_token = 0;
-        bool m_closed = false;
-        std::string m_mediaUrl;
-        std::vector<Placement> m_placements;
-    };
-
     void startFetch() {
-        if (s_state == FetchState::Loading) return;
-        s_state = FetchState::Loading;
-        if (s_popup) s_popup->rebuild();
+        if (s_state == State::Loading) return;
+        s_state = State::Loading;
+        s_lastAttempt = Clock::now();
 
-        s_requests.spawn(
+        s_feedRequest.spawn(
             "JustLand news",
             web::WebRequest().get(NEWS_URL),
             [](web::WebResponse response) {
-                std::vector<NewsEntry> entries;
-                bool ok = response.ok() && parseEntries(response.string().unwrapOr(""), entries);
-                if (ok) {
-                    s_entries = std::move(entries);
-                    s_state = FetchState::Ready;
+                std::vector<FeedEntry> entries;
+                std::string body;
+                bool ok = false;
+                if (response.ok()) {
+                    body = response.string().unwrapOr("");
+                    ok = parseFeed(body, entries);
                 }
-                else {
-                    // keep the last good feed when a refresh fails
-                    s_state = s_entries.empty() ? FetchState::Failed : FetchState::Ready;
+
+                if (!ok) {
+                    log::warn("news: feed request failed ({})", response.code());
+                    // keep showing the cached posts if there are any
+                    s_state = s_feed.empty() ? State::Failed : State::Ready;
+                    if (auto popup = findOpenNewsPopup(); popup && popup->m_items.empty()) {
+                        setPopupStatus(popup, "Could not load news.");
+                    }
+                    return;
                 }
-                if (s_popup) s_popup->rebuild();
+
+                s_feed = std::move(entries);
+                s_state = State::Ready;
+                s_lastSuccess = Clock::now();
+                saveCachedFeed(body);
+                populateManager();
+
+                if (auto popup = findOpenNewsPopup()) {
+                    // copies the fresh posts into the popup (marking the feed
+                    // read, like the original) and redraws the current page
+                    popup->refreshFromManager();
+                    persistLastRead();
+                }
                 refreshMenuBadge();
             }
         );
@@ -686,28 +573,78 @@ namespace {
 }
 
 namespace News {
-    void open() {
-        if (s_popup) return;
-        auto scene = CCDirector::sharedDirector()->getRunningScene();
-        if (!scene) return;
-
-        auto popup = NewsPopupLayer::create();
-        if (!popup) return;
-
-        s_popup = popup;
-        popup->show();
-
-        if (s_state != FetchState::Ready) {
-            startFetch();
-        }
-    }
-
     void refresh() {
-        if (s_state == FetchState::Loading) return;
+        applyLastRead();
+        loadCachedFeed();
+
+        if (s_state == State::Loading) return;
+        if (s_state == State::Ready && inCooldown(s_lastSuccess, 60)) return;
+        if (s_state == State::Failed && inCooldown(s_lastAttempt, 30)) return;
         startFetch();
     }
 
-    bool hasUnreadNews() {
-        return latestNewsId() > lastReadNewsId();
+    void onOpened() {
+        // the popup's init copied the manager's posts and the original
+        // refreshFromManager() already advanced the read marker
+        persistLastRead();
+    }
+
+    void onTryUpdateNewsFeed() {
+        switch (s_state) {
+            case State::Loading:
+                return;
+            case State::Ready: {
+                // the feed is in the manager already; the only thing left is
+                // to tell the player when the server has no posts at all
+                auto popup = findOpenNewsPopup();
+                if (!popup || !popup->m_items.empty()) return;
+                auto mgr = MusicDownloadManager::sharedState();
+                if (mgr && mgr->m_newsItems.empty()) {
+                    setPopupStatus(popup, "No news yet.");
+                }
+                return;
+            }
+            case State::Failed: {
+                // reopening News retries, but not on every redraw; while the
+                // retry runs the popup keeps the game's "Loading news..."
+                if (!inCooldown(s_lastAttempt, 5)) {
+                    startFetch();
+                }
+                else if (auto popup = findOpenNewsPopup(); popup && popup->m_items.empty()) {
+                    setPopupStatus(popup, "Could not load news.");
+                }
+                return;
+            }
+            case State::Idle:
+                startFetch();
+                return;
+        }
+    }
+
+    void onDownloadNewsImage(std::string const& imageKey) {
+        auto source = s_imageSources.find(imageKey);
+        if (source == s_imageSources.end()) return;
+        if (!s_activeDownloads.insert(imageKey).second) return;
+        requestImage(imageKey, source->second.url, source->second.fallback);
     }
 }
+
+// The GDPS feed replaces the game's own news feed completely.
+class $modify(JLNewsMusicDownloadManager, MusicDownloadManager) {
+    // the original would check RobTop's news_version.txt and download the
+    // vanilla feed; the mod's own request takes its place
+    void tryUpdateNewsFeed() {
+        News::onTryUpdateNewsFeed();
+    }
+
+    // never parse RobTop's cached/downloaded feed over the GDPS posts
+    void parseNewsFeed() {}
+
+    void downloadNewsFeed() {}
+
+    // the original downloads from RobTop's custom content URL; the mod serves
+    // the feed's own image URLs instead
+    void downloadNewsImage(std::string imageKey) {
+        News::onDownloadNewsImage(imageKey);
+    }
+};
