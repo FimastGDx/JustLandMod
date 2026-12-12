@@ -459,7 +459,7 @@ namespace {
 
     // writes the picture where the game looks for news images, then lets the
     // original popup redraw the page that shows it
-    void finishImageDownload(std::string const& key, ByteVector const& bytes) {
+    void finishImageDownload(std::string const& key, ByteVector const& bytes, int width, int height) {
         auto mgr = MusicDownloadManager::sharedState();
         if (!mgr) return;
 
@@ -477,22 +477,19 @@ namespace {
             return;
         }
 
-        int width = 0, height = 0;
-        if (imageDimensions(bytes, width, height)) {
-            auto apply = [&](std::vector<NewsItem>& items) {
-                for (auto& item : items) {
-                    for (auto& block : item.m_blocks) {
-                        if (!block.m_isVideo && block.m_imageKey == key) {
-                            block.m_imageWidth = width;
-                            block.m_imageHeight = height;
-                        }
+        auto apply = [&](std::vector<NewsItem>& items) {
+            for (auto& item : items) {
+                for (auto& block : item.m_blocks) {
+                    if (!block.m_isVideo && block.m_imageKey == key) {
+                        block.m_imageWidth = width;
+                        block.m_imageHeight = height;
                     }
                 }
-            };
-            apply(mgr->m_newsItems);
-            if (auto popup = findOpenNewsPopup()) {
-                apply(popup->m_items);
             }
+        };
+        apply(mgr->m_newsItems);
+        if (auto popup = findOpenNewsPopup()) {
+            apply(popup->m_items);
         }
 
         s_activeDownloads.erase(key);
@@ -522,7 +519,22 @@ namespace {
                     retryFallback();
                     return;
                 }
-                finishImageDownload(key, bytes);
+                // the popup needs the real size to lay the picture out, so a
+                // file it cannot decode is treated as a failed download
+                int width = 0, height = 0;
+                if (!imageDimensions(bytes, width, height)) {
+                    log::warn("news: image {} is not a picture", url);
+                    retryFallback();
+                    return;
+                }
+                // YouTube answers missing maxresdefault with a 120x90 grey
+                // placeholder instead of an error; mqdefault is the fallback
+                if (!fallback.empty() && width <= 120) {
+                    log::warn("news: image {} has no large version", url);
+                    retryFallback();
+                    return;
+                }
+                finishImageDownload(key, bytes, width, height);
             }
         );
     }
@@ -578,8 +590,11 @@ namespace News {
         loadCachedFeed();
 
         if (s_state == State::Loading) return;
-        if (s_state == State::Ready && inCooldown(s_lastSuccess, 60)) return;
-        if (s_state == State::Failed && inCooldown(s_lastAttempt, 30)) return;
+        // a good feed is refreshed once a minute; after a failure, wait a bit
+        // longer before asking the server again
+        auto lastGood = s_lastSuccess != Clock::time_point{} && s_lastAttempt <= s_lastSuccess;
+        if (lastGood && inCooldown(s_lastSuccess, 60)) return;
+        if (!lastGood && s_lastAttempt > s_lastSuccess && inCooldown(s_lastAttempt, 30)) return;
         startFetch();
     }
 
