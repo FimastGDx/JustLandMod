@@ -233,24 +233,29 @@ namespace {
         return makeEmbeddedSprite(NEWS_PLAY_PNG, sizeof(NEWS_PLAY_PNG));
     }
 
-    // the markdown parser treats a single newline as a soft break (a space),
-    // so a plain "\n" from the feed becomes a paragraph break instead
+    // the markdown parser treats a single newline as a soft break (a space):
+    // turn one "\n" into a hard break and a blank line into a paragraph break
     std::string normalizeLines(std::string const& text) {
         std::string out;
         out.reserve(text.size() + 16);
-        bool lineBreak = false;
-        for (char c : text) {
-            if (c == '\r') continue;
-            if (c == '\n') {
-                if (!lineBreak) {
-                    out += "\n\n";
-                    lineBreak = true;
-                }
+        size_t i = 0;
+        while (i < text.size()) {
+            char c = text[i];
+            if (c == '\r') {
+                i++;
+                continue;
             }
-            else {
+            if (c != '\n') {
                 out += c;
-                lineBreak = false;
+                i++;
+                continue;
             }
+            size_t run = 0;
+            while (i < text.size() && (text[i] == '\n' || text[i] == '\r')) {
+                if (text[i] == '\n') run++;
+                i++;
+            }
+            out += run > 1 ? "\n\n" : "  \n";
         }
         return out;
     }
