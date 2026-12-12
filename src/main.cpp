@@ -127,10 +127,12 @@ CCMenuItemSpriteExtra* addGdpsPanelButton(CCNode* menuLayer, CCObject* target, S
 
     auto label = ButtonSprite::create("GDPS Panel", "bigFont.fnt", "GJ_button_01.png", 0.8f);
     if (!label) return nullptr;
+    // scale the sprite, not the item: CCMenuItemSpriteExtra resets its own scale to 1 after a press,
+    // while the item box is built from the sprite size times the sprite scale
+    auto labelSize = label->getContentSize();
+    label->setScale(GDPS_PANEL_SCALE);
     auto item = CCMenuItemSpriteExtra::create(label, target, selector);
     item->setID("gdps-panel-button"_spr);
-    item->setScale(GDPS_PANEL_SCALE);
-    item->setPosition({ GDPS_PANEL_OFFSET_X, GDPS_PANEL_OFFSET_Y });
 
     // use the news sprite itself: the news item's box is slightly larger than the drawn icon
     auto newsSprite = typeinfo_cast<CCSprite*>(
@@ -145,12 +147,11 @@ CCMenuItemSpriteExtra* addGdpsPanelButton(CCNode* menuLayer, CCObject* target, S
         anchor->convertToWorldSpace(ccp(size.width / 2.f, size.height))
     );
 
-    auto itemSize = item->getContentSize();
     auto menu = CCMenu::create();
     menu->addChild(item);
     menu->setPosition({
-        right.x - itemSize.width / 2.f,
-        top.y + 4.f + itemSize.height / 2.f
+        right.x - labelSize.width / 2.f + GDPS_PANEL_OFFSET_X,
+        top.y + 4.f + labelSize.height / 2.f + GDPS_PANEL_OFFSET_Y
     });
     menuLayer->addChild(menu, 3);
     return item;
