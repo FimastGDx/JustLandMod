@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/binding/GJAccountManager.hpp>
+#include <Geode/utils/web.hpp>
 
 using namespace geode::prelude;
 
@@ -113,6 +114,42 @@ CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
     return item;
 }
 
+// The GDPS Panel button above the News button in the bottom-right corner of the main menu.
+// The label is wider than the news icon, so the button is right-aligned with it.
+CCMenuItemSpriteExtra* addGdpsPanelButton(CCNode* menuLayer, CCObject* target, SEL_MenuHandler selector) {
+    auto news = menuLayer->getChildByIDRecursive("news-button");
+    if (!news) return nullptr;
+
+    auto label = ButtonSprite::create("GDPS Panel", "bigFont.fnt", "GJ_button_01.png", 0.8f);
+    if (!label) return nullptr;
+    auto item = CCMenuItemSpriteExtra::create(label, target, selector);
+    item->setID("gdps-panel-button"_spr);
+    item->setPosition({ 0.f, 0.f });
+
+    // use the news sprite itself: the news item's box is slightly larger than the drawn icon
+    auto newsSprite = typeinfo_cast<CCSprite*>(
+        static_cast<CCMenuItemSpriteExtra*>(news)->getNormalImage()
+    );
+    auto anchor = newsSprite ? static_cast<CCNode*>(newsSprite) : news;
+    auto size = anchor->getContentSize();
+    auto right = menuLayer->convertToNodeSpace(
+        anchor->convertToWorldSpace(ccp(size.width, size.height / 2.f))
+    );
+    auto top = menuLayer->convertToNodeSpace(
+        anchor->convertToWorldSpace(ccp(size.width / 2.f, size.height))
+    );
+
+    auto itemSize = item->getContentSize();
+    auto menu = CCMenu::create();
+    menu->addChild(item);
+    menu->setPosition({
+        right.x - itemSize.width / 2.f,
+        top.y + 4.f + itemSize.height / 2.f
+    });
+    menuLayer->addChild(menu, 3);
+    return item;
+}
+
 // Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
 #include <Geode/modify/MenuLayer.hpp>
 class $modify(JLMenuLayer, MenuLayer) {
@@ -124,6 +161,7 @@ class $modify(JLMenuLayer, MenuLayer) {
         if (auto creditsButton = replaceNewgroundsButton(this)) {
             creditsButton->setTarget(this, menu_selector(JLMenuLayer::onCreditsButton));
         }
+        addGdpsPanelButton(this, this, menu_selector(JLMenuLayer::onGdpsPanelButton));
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;
@@ -138,6 +176,18 @@ class $modify(JLMenuLayer, MenuLayer) {
 
     void onCreditsButton(CCObject*) {
         Credits::open();
+    }
+
+    // short explanation of the panel; "Open" goes to the web panel
+    void onGdpsPanelButton(CCObject*) {
+        createQuickPopup(
+            "GDPS Panel",
+            "GDPS Panel нужна для загрузки музыки и администрирования сервера для модераторов",
+            "Back", "Open",
+            [](FLAlertLayer*, bool open) {
+                if (open) utils::web::openLinkInBrowser("https://gdps.justland.fun/panel");
+            }
+        );
     }
 
     // the game's own news popup, filled with the GDPS feed
