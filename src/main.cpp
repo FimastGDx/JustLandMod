@@ -116,6 +116,11 @@ CCMenuItemSpriteExtra* replaceNewgroundsButton(CCNode* menuLayer) {
 
 // The GDPS Panel button above the News button in the bottom-right corner of the main menu.
 // The label is wider than the news icon, so the button is right-aligned with it.
+// Scale and offset were tuned in game with the temporary debug layer.
+constexpr float GDPS_PANEL_SCALE = 0.65f;
+constexpr float GDPS_PANEL_OFFSET_X = 27.f;
+constexpr float GDPS_PANEL_OFFSET_Y = 10.f;
+
 CCMenuItemSpriteExtra* addGdpsPanelButton(CCNode* menuLayer, CCObject* target, SEL_MenuHandler selector) {
     auto news = menuLayer->getChildByIDRecursive("news-button");
     if (!news) return nullptr;
@@ -124,7 +129,8 @@ CCMenuItemSpriteExtra* addGdpsPanelButton(CCNode* menuLayer, CCObject* target, S
     if (!label) return nullptr;
     auto item = CCMenuItemSpriteExtra::create(label, target, selector);
     item->setID("gdps-panel-button"_spr);
-    item->setPosition({ 0.f, 0.f });
+    item->setScale(GDPS_PANEL_SCALE);
+    item->setPosition({ GDPS_PANEL_OFFSET_X, GDPS_PANEL_OFFSET_Y });
 
     // use the news sprite itself: the news item's box is slightly larger than the drawn icon
     auto newsSprite = typeinfo_cast<CCSprite*>(
@@ -150,56 +156,6 @@ CCMenuItemSpriteExtra* addGdpsPanelButton(CCNode* menuLayer, CCObject* target, S
     return item;
 }
 
-// Temporary tuning layer for the GDPS Panel button: Size is a scale multiplier,
-// PosX / PosY shift the button from its computed spot above the News button.
-void addGdpsPanelDebug(CCNode* menuLayer, CCMenuItemSpriteExtra* button) {
-    if (!button) return;
-    auto winSize = CCDirector::sharedDirector()->getWinSize();
-
-    auto panel = CCLayerColor::create(ccc4(0, 0, 0, 150), 284.f, 84.f);
-    panel->setID("gdps-panel-debug"_spr);
-    panel->setPosition({ 8.f, winSize.height - 92.f });
-    menuLayer->addChild(panel, 999);
-
-    auto title = CCLabelBMFont::create("Debug:", "bigFont.fnt");
-    title->setScale(0.55f);
-    title->setAnchorPoint({ 0.f, 1.f });
-    title->setPosition({ 8.f, 80.f });
-    panel->addChild(title);
-
-    auto makeInput = [panel](float x, char const* caption, char const* value) {
-        auto label = CCLabelBMFont::create(caption, "bigFont.fnt");
-        label->setScale(0.35f);
-        label->setAnchorPoint({ 0.f, 1.f });
-        label->setPosition({ x, 64.f });
-        panel->addChild(label);
-
-        auto input = TextInput::create(84.f, caption);
-        input->setFilter("0123456789.-");
-        input->setString(value);
-        input->setPosition({ x + 42.f, 28.f });
-        panel->addChild(input);
-        return input;
-    };
-    auto sizeInput = makeInput(8.f, "Size", "1.00");
-    auto posXInput = makeInput(100.f, "PosX", "0.00");
-    auto posYInput = makeInput(192.f, "PosY", "0.00");
-
-    auto apply = [button, sizeInput, posXInput, posYInput]() {
-        auto number = [](TextInput* input, float fallback) {
-            return utils::numFromString<float>(input->getString()).unwrapOr(fallback);
-        };
-        button->setScale(std::clamp(number(sizeInput, 1.f), 0.1f, 4.f));
-        button->setPosition({
-            std::clamp(number(posXInput, 0.f), -800.f, 800.f),
-            std::clamp(number(posYInput, 0.f), -800.f, 800.f)
-        });
-    };
-    sizeInput->setCallback([apply](std::string const&) { apply(); });
-    posXInput->setCallback([apply](std::string const&) { apply(); });
-    posYInput->setCallback([apply](std::string const&) { apply(); });
-}
-
 // Once per launch: sync the main levels package from the server (skipped in dev mode, which uses the local config).
 #include <Geode/modify/MenuLayer.hpp>
 class $modify(JLMenuLayer, MenuLayer) {
@@ -211,9 +167,7 @@ class $modify(JLMenuLayer, MenuLayer) {
         if (auto creditsButton = replaceNewgroundsButton(this)) {
             creditsButton->setTarget(this, menu_selector(JLMenuLayer::onCreditsButton));
         }
-        if (auto panelButton = addGdpsPanelButton(this, this, menu_selector(JLMenuLayer::onGdpsPanelButton))) {
-            addGdpsPanelDebug(this, panelButton);
-        }
+        addGdpsPanelButton(this, this, menu_selector(JLMenuLayer::onGdpsPanelButton));
         static bool started = false;
         if (!started && !isDevModeActive()) {
             started = true;
