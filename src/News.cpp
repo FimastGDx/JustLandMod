@@ -4,11 +4,15 @@
 #include "IntroAssets.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/ui/Label.hpp>
+#include <Geode/ui/MDTextArea.hpp>
 #include <Geode/ui/Popup.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/web.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <string>
 #include <utility>
@@ -18,6 +22,10 @@ using namespace geode::prelude;
 
 namespace {
     constexpr auto NEWS_URL = "https://gdps.justland.fun/getNews";
+
+    // the id of the newest news item the player has already opened;
+    // same name as the game's own field so it means the same thing
+    constexpr auto NEWS_LAST_READ_KEY = "newsLastReadID";
 
     struct NewsBlock {
         enum class Type {
@@ -32,6 +40,7 @@ namespace {
     };
 
     struct NewsEntry {
+        int id = 0;
         std::string title;
         std::string subtitle;
         std::vector<NewsBlock> blocks;
@@ -56,9 +65,34 @@ namespace {
 
     void startFetch();
 
+    int lastReadNewsId() {
+        return Mod::get()->getSavedValue<int>(NEWS_LAST_READ_KEY, 0);
+    }
+
+    // newest item in the feed; also the feed's version, like MusicDownloadManager's feed version
+    int latestNewsId() {
+        int latest = 0;
+        for (auto const& entry : s_entries) latest = std::max(latest, entry.id);
+        return latest;
+    }
+
+    void refreshMenuBadge() {
+        auto scene = CCDirector::sharedDirector()->getRunningScene();
+        if (!scene) return;
+        if (auto menu = findFirstChildRecursive<MenuLayer>(scene, [](MenuLayer*) { return true; })) {
+            // hooks the game's own MenuLayer::updateNewsBadge
+            menu->updateNewsBadge();
+        }
+    }
+
     std::string stringField(matjson::Value obj, char const* key) {
         if (!obj.contains(key)) return "";
         return obj[key].asString().unwrapOr("");
+    }
+
+    int intField(matjson::Value obj, char const* key) {
+        if (!obj.contains(key)) return 0;
+        return static_cast<int>(obj[key].asDouble().unwrapOr(0.0));
     }
 
     void parseBlocks(matjson::Value const& item, NewsEntry& entry) {
@@ -78,7 +112,7 @@ namespace {
                     block.url = stringField(blockValue, "url");
                     block.image = stringField(blockValue, "image");
                     if (block.type == NewsBlock::Type::Text && block.text.empty()) continue;
-                    if (block.type != NewsBlock::Type::Text && block.url.empty()) continue;
+                    if (block.type != NewsBlock::Type::Text && block.url.empty() && block.image.empty()) continue;
                     entry.blocks.push_back(std::move(block));
                 }
                 if (!entry.blocks.empty()) return;
@@ -122,6 +156,7 @@ namespace {
         for (auto const& item : items) {
             if (!item.isObject()) continue;
             NewsEntry entry;
+            entry.id = intField(item, "id");
             entry.title = stringField(item, "title");
             entry.subtitle = stringField(item, "subtitle");
             parseBlocks(item, entry);
@@ -166,6 +201,7 @@ namespace {
             onReady(nullptr);
             return;
         }
+        // a cache hit answers right away, so reopening the popup shows the media instantly
         if (auto known = s_textures.find(url); known != s_textures.end()) {
             onReady(known->second);
             return;
@@ -174,10 +210,9 @@ namespace {
         geode::async::spawn(
             web::WebRequest().get(url),
             [url, onReady = std::move(onReady)](web::WebResponse response) mutable {
-                if (!response.ok()) return;
-                auto texture = textureFromBytes(response.data());
-                if (!texture) return;
-                s_textures.emplace(url, texture);
+                CCTexture2D* texture = nullptr;
+                if (response.ok()) texture = textureFromBytes(response.data());
+                if (texture) s_textures.emplace(url, texture);
                 onReady(texture);
             }
         );
@@ -190,6 +225,50 @@ namespace {
         if (!node) return ButtonSprite::create(flipped ? "<" : ">", "bigFont.fnt", "GJ_button_01.png", 0.7f);
         if (auto sprite = typeinfo_cast<CCSprite*>(node)) sprite->setFlipX(flipped);
         return node;
+    }
+
+    // the YouTube overlay the game itself uses on news video previews
+    CCNode* playBadgeSprite() {
+        if (auto frame = CCSprite::createWithSpriteFrameName("youtubePlayButton_001.png")) return frame;
+        return makeEmbeddedSprite(NEWS_PLAY_PNG, sizeof(NEWS_PLAY_PNG));
+    }
+
+    // the markdown parser treats a single newline as a soft break (a space),
+    // so a plain "\n" from the feed becomes a paragraph break instead
+    std::string normalizeLines(std::string const& text) {
+        std::string out;
+        out.reserve(text.size() + 16);
+        bool lineBreak = false;
+        for (char c : text) {
+            if (c == '\r') continue;
+            if (c == '\n') {
+                if (!lineBreak) {
+                    out += "\n\n";
+                    lineBreak = true;
+                }
+            }
+            else {
+                out += c;
+                lineBreak = false;
+            }
+        }
+        return out;
+    }
+
+    // RobTop's chat font in a small text area; the markdown renderer understands
+    // the game's color tags (<cg>, <cr>, ...) and wraps words for us
+    geode::MDTextArea* createBodyText(std::string const& text, float width) {
+        geode::MDConfig config;
+        if (auto font = geode::BitmapFont::load("chatFont.fnt")) {
+            config.setFontRegular(font);
+            config.setFontBold(font);
+            config.setFontItalic(font);
+            config.setFontBoldItalic(font);
+            config.setFontMono(font);
+        }
+        config.setFontScale(0.9f);
+        config.setParagraphSpacing(4.f);
+        return geode::MDTextArea::create(normalizeLines(text), width, config);
     }
 
     class NewsPopupLayer : public Popup {
@@ -218,8 +297,13 @@ namespace {
             setTitle("News", "goldFont.fnt", 0.8f, 16.f);
 
             // Popup keeps m_mainLayer centered on the screen with its own size,
-            // so its children are positioned from the popup's bottom-left corner
-            CCPoint center = ccp(m_popupW / 2.f, m_popupH / 2.f);
+            // so its children are positioned from the popup's bottom-left corner.
+            // The page arrows own the bottom strip, the title owns the top one.
+            m_scrollW = m_popupW - 36.f;
+            m_scrollH = m_popupH - 78.f;
+            m_scroll = ScrollLayer::create(CCSize(m_scrollW, m_scrollH));
+            m_scroll->setPosition(ccp(m_popupW / 2.f, 40.f + m_scrollH / 2.f));
+            m_mainLayer->addChild(m_scroll, 3);
 
             // page counter between the arrows at the bottom, like RobTop's news
             m_pageLabel = CCLabelBMFont::create("", "bigFont.fnt");
@@ -227,17 +311,6 @@ namespace {
             m_pageLabel->setAnchorPoint(ccp(0.5f, 0.5f));
             m_pageLabel->setPosition(ccp(m_popupW / 2.f, 20.f));
             m_mainLayer->addChild(m_pageLabel, 2);
-
-            // text area, in coordinates relative to the middle of the popup;
-            // the bottom 44 units are kept for the paging arrows
-            m_contentLeft = -m_popupW / 2.f + 18.f;
-            m_contentWidth = m_popupW - 36.f;
-            m_contentTop = m_popupH / 2.f - 34.f;
-            m_contentBottom = -m_popupH / 2.f + 44.f;
-
-            m_content = CCNode::create();
-            m_content->setPosition(center);
-            m_mainLayer->addChild(m_content, 3);
 
             // page arrows in the bottom corners of the popup, like RobTop's news
             m_prev = CCMenuItemSpriteExtra::create(arrowSprite(true), this, menu_selector(NewsPopupLayer::onPrev));
@@ -256,6 +329,7 @@ namespace {
         }
 
         void onClose(CCObject* sender) override {
+            m_closed = true;
             if (s_popup == this) s_popup = nullptr;
             Popup::onClose(sender);
         }
@@ -287,203 +361,297 @@ namespace {
 
         // redraws the post area for the current fetch state and page
         void rebuild() {
-            if (!m_content) return;
+            if (!m_scroll) return;
 
-            m_content->removeAllChildrenWithCleanup(true);
             m_token++;
             m_mediaUrl.clear();
+            m_mediaHolder = nullptr;
+            m_mediaTop = 0.f;
+            m_mediaHeight = 0.f;
+            m_layoutHeight = 0.f;
+            m_placements.clear();
+            m_scroll->m_contentLayer->removeAllChildrenWithCleanup(true);
+
             m_index = std::clamp(m_index, 0, std::max(0, static_cast<int>(s_entries.size()) - 1));
 
-            m_pageLabel->setVisible(false);
-            m_navMenu->setVisible(false);
+            if (m_pageLabel) m_pageLabel->setVisible(false);
+            if (m_navMenu) m_navMenu->setVisible(false);
 
             if (s_state == FetchState::Idle || s_state == FetchState::Loading) {
-                addCenterLabel("Loading news...");
+                showStatus("Loading news...", false);
                 return;
             }
             if (s_state == FetchState::Failed) {
-                addCenterLabel("Could not load news.");
-                addRetryButton();
+                showStatus("Could not load news.", true);
                 return;
             }
             if (s_entries.empty()) {
-                addCenterLabel("No news yet.");
+                showStatus("No news yet.", false);
                 return;
             }
 
             buildEntry(s_entries[m_index]);
 
-            m_pageLabel->setString(fmt::format("{} of {}", m_index + 1, s_entries.size()).c_str());
-            m_pageLabel->setVisible(true);
-            m_navMenu->setVisible(true);
-            bool hasPrev = m_index > 0;
-            bool hasNext = static_cast<size_t>(m_index + 1) < s_entries.size();
-            m_prev->setEnabled(hasPrev);
-            m_next->setEnabled(hasNext);
-            m_prev->setOpacity(hasPrev ? 255 : 110);
-            m_next->setOpacity(hasNext ? 255 : 110);
+            if (m_pageLabel) {
+                m_pageLabel->setString(fmt::format("{} of {}", m_index + 1, s_entries.size()).c_str());
+                m_pageLabel->setVisible(true);
+            }
+            if (m_navMenu) {
+                m_navMenu->setVisible(true);
+                bool hasPrev = m_index > 0;
+                bool hasNext = static_cast<size_t>(m_index + 1) < s_entries.size();
+                m_prev->setEnabled(hasPrev);
+                m_next->setEnabled(hasNext);
+                m_prev->setOpacity(hasPrev ? 255 : 110);
+                m_next->setOpacity(hasNext ? 255 : 110);
+            }
+
+            // the page is on screen: the news is read
+            int latest = latestNewsId();
+            if (latest > lastReadNewsId()) {
+                Mod::get()->setSavedValue<int>(NEWS_LAST_READ_KEY, latest);
+                refreshMenuBadge();
+            }
         }
 
     private:
-        float contentCenterY() const {
-            return (m_contentTop + m_contentBottom) / 2.f;
-        }
+        struct Placement {
+            CCNode* node;
+            float x;
+            float top;
+        };
 
-        void addCenterLabel(std::string const& text) {
+        void showStatus(std::string const& text, bool retry) {
+            auto layer = m_scroll->m_contentLayer;
+            layer->setContentSize({ m_scrollW, m_scrollH });
+
             auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
-            label->setScale(0.6f);
-            label->setPosition(ccp(0.f, contentCenterY()));
-            m_content->addChild(label, 1);
+            label->setScale(0.55f);
+            label->setPosition(ccp(m_scrollW / 2.f, m_scrollH / 2.f + (retry ? 24.f : 0.f)));
+            layer->addChild(label, 1);
+
+            if (retry) {
+                auto sprite = ButtonSprite::create("Retry", "bigFont.fnt", "GJ_button_01.png", 0.8f);
+                auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(NewsPopupLayer::onRetry));
+                auto menu = CCMenu::create();
+                menu->addChild(button);
+                menu->setPosition(ccp(m_scrollW / 2.f, m_scrollH / 2.f - 26.f));
+                layer->addChild(menu, 1);
+            }
+
+            m_scroll->scrollToTop();
         }
 
-        void addRetryButton() {
-            auto sprite = ButtonSprite::create("Retry", "bigFont.fnt", "GJ_button_01.png", 0.8f);
-            auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(NewsPopupLayer::onRetry));
-            auto menu = CCMenu::create();
-            menu->addChild(button);
-            menu->setPosition(ccp(0.f, contentCenterY() - 46.f));
-            m_content->addChild(menu, 1);
-        }
-
-        // date line, title, text blocks, then one image or video preview
+        // centered title and subtitle, the text blocks in the game's chat font,
+        // then one image or video preview; everything scrolls inside m_scroll
         void buildEntry(NewsEntry const& entry) {
-            float left = m_contentLeft;
-            float width = m_contentWidth;
-            float y = m_contentTop;
+            float W = m_scrollW;
+            float pad = 10.f;
+            float contentW = W - pad * 2.f;
+            float y = 6.f;
 
             if (!entry.subtitle.empty()) {
                 auto label = CCLabelBMFont::create(entry.subtitle.c_str(), "bigFont.fnt");
-                label->setAnchorPoint(ccp(0.f, 1.f));
-                label->setScale(0.4f);
-                label->setColor(ccc3(255, 170, 60));
-                // setWidth works in unscaled text units, so divide by the scale
-                label->setWidth(width / 0.4f);
-                label->setAlignment(kCCTextAlignmentLeft);
-                label->setPosition(ccp(left, y));
-                m_content->addChild(label, 1);
-                y -= label->getContentSize().height * 0.4f + 6.f;
+                label->setScale(0.45f);
+                label->setAlignment(kCCTextAlignmentCenter);
+                label->setAnchorPoint(ccp(0.5f, 1.f));
+                label->setWidth(contentW / 0.45f);
+                m_scroll->m_contentLayer->addChild(label, 1);
+                m_placements.push_back({ label, W / 2.f, y });
+                y += label->getContentSize().height * 0.45f + 3.f;
             }
 
             if (!entry.title.empty()) {
                 auto label = CCLabelBMFont::create(entry.title.c_str(), "bigFont.fnt");
-                label->setAnchorPoint(ccp(0.f, 1.f));
-                label->setScale(0.6f);
-                label->setWidth(width / 0.6f);
-                label->setAlignment(kCCTextAlignmentLeft);
-                label->setPosition(ccp(left, y));
-                m_content->addChild(label, 1);
-                y -= label->getContentSize().height * 0.6f + 8.f;
+                label->setScale(0.65f);
+                label->setAlignment(kCCTextAlignmentCenter);
+                label->setAnchorPoint(ccp(0.5f, 1.f));
+                label->setWidth(contentW / 0.65f);
+                m_scroll->m_contentLayer->addChild(label, 1);
+                m_placements.push_back({ label, W / 2.f, y });
+                y += label->getContentSize().height * 0.65f + 8.f;
             }
 
             for (auto const& block : entry.blocks) {
                 if (block.type != NewsBlock::Type::Text) continue;
-                auto label = CCLabelBMFont::create(block.text.c_str(), "bigFont.fnt");
-                label->setAnchorPoint(ccp(0.f, 1.f));
-                label->setScale(0.5f);
-                label->setWidth(width / 0.5f);
-                label->setAlignment(kCCTextAlignmentLeft);
-                label->setPosition(ccp(left, y));
-                m_content->addChild(label, 1);
-                y -= label->getContentSize().height * 0.5f + 6.f;
+                auto text = createBodyText(block.text, contentW);
+                if (!text) continue;
+                text->setAnchorPoint(ccp(0.5f, 1.f));
+                m_scroll->m_contentLayer->addChild(text, 1);
+                m_placements.push_back({ text, W / 2.f, y });
+                y += text->getContentSize().height + 5.f;
             }
-
-            float mediaTop = y - 4.f;
-            float maxH = mediaTop - m_contentBottom - 8.f;
-            if (maxH < 30.f) return;
 
             for (auto const& block : entry.blocks) {
                 if (block.type == NewsBlock::Type::Text) continue;
-                addMedia(block, mediaTop, width, maxH);
+                y += 4.f;
+                m_mediaTop = y;
+                // a video preview is shown at the usual 16:9 shape; an image takes
+                // a placeholder slot until its real aspect ratio is known
+                m_mediaHeight = block.type == NewsBlock::Type::Video ? contentW * 9.f / 16.f : contentW * 0.5f;
+                m_mediaHolder = CCNode::create();
+                // the holder's box must match the media slot so the content layer's
+                // culling keeps it visible while only part of it is on screen
+                m_mediaHolder->setAnchorPoint(ccp(0.5f, 1.f));
+                m_mediaHolder->setContentSize(CCSize(contentW, m_mediaHeight));
+                m_scroll->m_contentLayer->addChild(m_mediaHolder, 1);
+                m_placements.push_back({ m_mediaHolder, W / 2.f, y });
+                y += m_mediaHeight;
+                m_mediaBlock = block;
+
+                auto waiting = CCLabelBMFont::create("Loading image...", "bigFont.fnt");
+                waiting->setScale(0.4f);
+                waiting->setColor(ccc3(190, 190, 190));
+                waiting->setPosition(ccp(contentW / 2.f, m_mediaHeight / 2.f));
+                m_mediaHolder->addChild(waiting);
                 break;
+            }
+
+            m_layoutHeight = y + (m_mediaHolder ? 10.f : 6.f);
+
+            applyLayout();
+            m_scroll->scrollToTop();
+
+            if (m_mediaHolder) loadMedia();
+        }
+
+        void applyLayout() {
+            auto layer = m_scroll->m_contentLayer;
+            float H = std::max(m_layoutHeight, m_scrollH);
+            layer->setContentSize({ m_scrollW, H });
+            for (auto const& placement : m_placements) {
+                placement.node->setPosition(ccp(placement.x, H - placement.top));
             }
         }
 
-        void addMedia(NewsBlock const& block, float top, float maxW, float maxH) {
-            std::string imageUrl = block.image;
-            if (imageUrl.empty() && block.type == NewsBlock::Type::Video) {
-                imageUrl = youTubeThumbnail(block.url);
+        // keeps the scroll position while the media slot changes height
+        void relayout() {
+            float offset = m_scroll->getScrollFromTop();
+            m_layoutHeight = m_mediaTop + m_mediaHeight + 10.f;
+            if (m_mediaHolder) {
+                m_mediaHolder->setContentSize(CCSize(m_scrollW - 20.f, m_mediaHeight));
             }
-            if (imageUrl.empty()) return;
+            applyLayout();
+            m_scroll->scrollToFromTop(offset);
+        }
 
-            auto holder = CCNode::create();
-            holder->setAnchorPoint(ccp(0.5f, 1.f));
-            holder->setPosition(ccp(0.f, top));
-            m_content->addChild(holder, 1);
-
-            auto waiting = CCLabelBMFont::create("Loading image...", "bigFont.fnt");
-            waiting->setScale(0.4f);
-            waiting->setPosition(ccp(0.f, -14.f));
-            holder->addChild(waiting);
+        void loadMedia() {
+            auto block = m_mediaBlock;
+            std::string imageUrl = block.image;
+            if (block.type == NewsBlock::Type::Video) {
+                auto thumbnail = youTubeThumbnail(block.url);
+                if (!thumbnail.empty()) imageUrl = thumbnail;
+            }
+            else if (imageUrl.empty()) {
+                // image blocks from the server carry their link in "url"
+                imageUrl = block.url;
+            }
 
             Ref<NewsPopupLayer> self = this;
             int token = m_token;
-            std::string mediaUrl = block.type == NewsBlock::Type::Video ? block.url : "";
-
-            requestTexture(imageUrl, [self, holder, token, block, mediaUrl, maxW, maxH](CCTexture2D* texture) {
-                if (!self || s_popup != static_cast<NewsPopupLayer*>(self)) return;
+            requestTexture(imageUrl, [self, token](CCTexture2D* texture) mutable {
+                if (!self || self->m_closed) return;
                 if (self->m_token != token) return;
-                self->showMedia(holder, block.type, mediaUrl, texture, maxW, maxH);
+                self->showMedia(texture);
             });
         }
 
-        void showMedia(CCNode* holder, NewsBlock::Type type, std::string const& mediaUrl, CCTexture2D* texture,
-                       float maxW, float maxH) {
+        void showMedia(CCTexture2D* texture) {
+            auto holder = m_mediaHolder;
             if (!holder || !holder->getParent()) return;
+
             holder->removeAllChildrenWithCleanup(true);
-            if (!texture) return;
+
+            float contentW = m_scrollW - 20.f;
+
+            if (!texture) {
+                auto label = CCLabelBMFont::create("Could not load image.", "bigFont.fnt");
+                label->setScale(0.4f);
+                label->setColor(ccc3(190, 190, 190));
+                label->setPosition(ccp(contentW / 2.f, m_mediaHeight / 2.f));
+                holder->addChild(label, 1);
+                return;
+            }
 
             auto size = texture->getContentSize();
             if (size.width <= 0.f || size.height <= 0.f) return;
 
-            float scale = std::min({ maxW / size.width, maxH / size.height, 1.f });
-            float w = size.width * scale;
-            float h = size.height * scale;
+            if (m_mediaBlock.type == NewsBlock::Type::Video) {
+                // YouTube's hqdefault thumbnail puts a 16:9 picture in a 4:3 frame
+                // with black bars; crop them so the preview shows the actual video
+                float srcH = size.height;
+                if (srcH > size.width * 9.f / 16.f) srcH = size.width * 9.f / 16.f;
 
-            if (type != NewsBlock::Type::Video) {
                 auto sprite = CCSprite::createWithTexture(texture);
+                sprite->setTextureRect(CCRect(
+                    0.f, (size.height - srcH) / 2.f, size.width, srcH
+                ));
+                float scale = contentW / size.width;
                 sprite->setScale(scale);
-                sprite->setAnchorPoint(ccp(0.5f, 1.f));
-                sprite->setPosition(ccp(0.f, 0.f));
-                holder->addChild(sprite, 1);
+                float h = srcH * scale;
+
+                if (std::abs(h - m_mediaHeight) > 0.5f) {
+                    m_mediaHeight = h;
+                    relayout();
+                }
+
+                m_mediaUrl = m_mediaBlock.url;
+
+                // a plain CCMenuItemSprite: pressing it must not play the
+                // CCMenuItemSpriteExtra zoom animation
+                auto item = CCMenuItemSprite::create(sprite, nullptr, this, menu_selector(NewsPopupLayer::onMediaClick));
+                item->setContentSize(CCSize(contentW, h));
+
+                if (auto badge = playBadgeSprite()) {
+                    auto badgeSize = badge->getContentSize();
+                    if (badgeSize.width > 0.f) {
+                        float targetW = std::min(contentW * 0.22f, 64.f);
+                        badge->setScale(targetW / badgeSize.width);
+                        badge->setPosition(ccp(contentW / 2.f, h / 2.f));
+                    }
+                    item->addChild(badge, 1);
+                }
+
+                auto menu = CCMenu::create();
+                menu->setPosition(ccp(contentW / 2.f, h / 2.f));
+                menu->addChild(item);
+                holder->addChild(menu, 1);
                 return;
             }
 
-            // the preview is clickable and opens the video in the browser
-            m_mediaUrl = mediaUrl;
-
             auto sprite = CCSprite::createWithTexture(texture);
+            float scale = contentW / size.width;
+            float h = size.height * scale;
             sprite->setScale(scale);
+            sprite->setAnchorPoint(ccp(0.5f, 1.f));
 
-            auto item = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(NewsPopupLayer::onMediaClick));
-            item->setContentSize(CCSize(w, h));
-
-            if (auto badge = makeEmbeddedSprite(NEWS_PLAY_PNG, sizeof(NEWS_PLAY_PNG))) {
-                auto badgeSize = badge->getContentSize();
-                if (badgeSize.height > 0.f) badge->setScale(h * 0.28f / badgeSize.height);
-                badge->setPosition(ccp(w / 2.f, h / 2.f));
-                item->addChild(badge, 1);
+            if (std::abs(h - m_mediaHeight) > 0.5f) {
+                m_mediaHeight = h;
+                relayout();
             }
-
-            auto menu = CCMenu::create();
-            menu->setPosition(ccp(0.f, -h / 2.f));
-            menu->addChild(item);
-            holder->addChild(menu, 1);
+            sprite->setPosition(ccp(contentW / 2.f, m_mediaHeight));
+            holder->addChild(sprite, 1);
         }
 
-        CCNode* m_content = nullptr;
+        ScrollLayer* m_scroll = nullptr;
         CCMenu* m_navMenu = nullptr;
         CCMenuItemSpriteExtra* m_prev = nullptr;
         CCMenuItemSpriteExtra* m_next = nullptr;
         CCLabelBMFont* m_pageLabel = nullptr;
         float m_popupW = 0.f;
         float m_popupH = 0.f;
-        float m_contentLeft = 0.f;
-        float m_contentWidth = 0.f;
-        float m_contentTop = 0.f;
-        float m_contentBottom = 0.f;
+        float m_scrollW = 0.f;
+        float m_scrollH = 0.f;
+        float m_layoutHeight = 0.f;
+        float m_mediaTop = 0.f;
+        float m_mediaHeight = 0.f;
+        CCNode* m_mediaHolder = nullptr;
+        NewsBlock m_mediaBlock;
         int m_index = 0;
         int m_token = 0;
+        bool m_closed = false;
         std::string m_mediaUrl;
+        std::vector<Placement> m_placements;
     };
 
     void startFetch() {
@@ -497,9 +665,16 @@ namespace {
             [](web::WebResponse response) {
                 std::vector<NewsEntry> entries;
                 bool ok = response.ok() && parseEntries(response.string().unwrapOr(""), entries);
-                s_entries = std::move(entries);
-                s_state = ok ? FetchState::Ready : FetchState::Failed;
+                if (ok) {
+                    s_entries = std::move(entries);
+                    s_state = FetchState::Ready;
+                }
+                else {
+                    // keep the last good feed when a refresh fails
+                    s_state = s_entries.empty() ? FetchState::Failed : FetchState::Ready;
+                }
                 if (s_popup) s_popup->rebuild();
+                refreshMenuBadge();
             }
         );
     }
@@ -520,5 +695,14 @@ namespace News {
         if (s_state != FetchState::Ready) {
             startFetch();
         }
+    }
+
+    void refresh() {
+        if (s_state == FetchState::Loading) return;
+        startFetch();
+    }
+
+    bool hasUnreadNews() {
+        return latestNewsId() > lastReadNewsId();
     }
 }

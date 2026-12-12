@@ -129,6 +129,8 @@ class $modify(JLMenuLayer, MenuLayer) {
             started = true;
             queueInMainThread([] { LevelSync::startSync([] { Intro::startIfNeeded(); }); });
         }
+        // the GDPS feed also drives the unread badge on the News button
+        News::refresh();
         return true;
     }
 
@@ -139,6 +141,23 @@ class $modify(JLMenuLayer, MenuLayer) {
     // the game's own news feed is replaced by the GDPS one
     void onNews(CCObject* sender) {
         News::open();
+    }
+
+    // The game's own MenuLayer::updateNewsBadge, adapted to the GDPS feed:
+    // the same sprite, badge frame, scale and position as the original.
+    // Only the "has unread news" check now looks at the GDPS feed instead of
+    // MusicDownloadManager's feed version.
+    void updateNewsBadge() {
+        if (m_newsButton) {
+            m_newsButton->removeAllChildrenWithCleanup(true);
+            if (News::hasUnreadNews()) {
+                auto badge = CCSprite::createWithSpriteFrameName("exMark_001.png");
+                badge->setScale(0.8f);
+                auto size = m_newsButton->getContentSize();
+                badge->setPosition(ccp((size.width - 8.f) * 0.8f, size.height - 7.f));
+                m_newsButton->addChild(badge, 10);
+            }
+        }
     }
 };
 
