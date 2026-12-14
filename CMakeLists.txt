@@ -8,9 +8,10 @@ endif()
 
 project(MLE VERSION 9.0.0 LANGUAGES CXX)
 
-file(GLOB SOURCES src/*.cpp) # hi
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp) # hi
 message(${SOURCES})
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
@@ -45,6 +46,14 @@ set(INTRO_ASSETS
     "decoloca.png:CREDITS_DECOLOCA_PNG"
     "playBtn.png:NEWS_PLAY_PNG"
     "newsArrow.png:NEWS_ARROW_PNG"
+    "kafif.png:EMOTE_KAFIF_PNG"
+    "soggy_original.png:EMOTE_SOGGY_ORIGINAL_PNG"
+    "soggy_cup.png:EMOTE_SOGGY_CUP_PNG"
+    "soggy_dry.png:EMOTE_SOGGY_DRY_PNG"
+    "soggy_fear.png:EMOTE_SOGGY_FEAR_PNG"
+    "soggy_sniff.png:EMOTE_SOGGY_SNIFF_PNG"
+    "soggy_what.png:EMOTE_SOGGY_WHAT_PNG"
+    "sog_heart.png:EMOTE_SOG_HEART_PNG"
 )
 set(INTRO_HEADER_CONTENT "#pragma once\n")
 foreach(asset IN LISTS INTRO_ASSETS)
