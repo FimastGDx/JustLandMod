@@ -52,10 +52,21 @@ namespace JLBadges {
             auto* sprite = createBadgeSprite(*def);
             if (!sprite) continue;
 
-            auto* item = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(BadgeRow::onBadgeClicked));
+            // Put the scaled sprite inside a box of the final size and hand the box to the
+            // item: CCMenuItemSpriteExtra resets its own scale to 1 after a press, so scaling
+            // the item itself made badges grow and stay big after being tapped.
+            sprite->setAnchorPoint({0.5f, 0.5f});
+            sprite->setScale(itemScale);
+            sprite->setPosition({badgeSize * 0.5f, badgeSize * 0.5f});
+
+            auto* holder = CCNode::create();
+            if (!holder) continue;
+            holder->setContentSize({badgeSize, badgeSize});
+            holder->addChild(sprite);
+
+            auto* item = CCMenuItemSpriteExtra::create(holder, this, menu_selector(BadgeRow::onBadgeClicked));
             if (!item) continue;
 
-            item->setScale(itemScale);
             item->setAnchorPoint({0.5f, 0.5f});
             item->setPosition({x + badgeSize * 0.5f, badgeSize * 0.5f});
             this->addChild(item);
