@@ -13,6 +13,6 @@ class $modify(JLProfilePage, ProfilePage) {
         if (!score || !m_usernameLabel || !m_mainLayer) return;
 
         const auto badges = badgesForUser(score->m_accountID, score->m_userName);
-        attachBadgesToUsername(m_mainLayer, m_usernameLabel, badges, kProfileBadgeSize, 5.f);
+        attachBadgesToUsername(m_mainLayer, m_usernameLabel, badges, BadgeContext::Profile);
     }
 };

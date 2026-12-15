@@ -36,6 +36,6 @@ class $modify(JLCommentCell, CommentCell) {
         if (!label) return;
 
         const auto badges = badgesForUser(comment->m_accountID, comment->m_userName);
-        attachBadgesToUsername(m_mainLayer, label, badges, kCommentBadgeSize, 3.f);
+        attachBadgesToUsername(m_mainLayer, label, badges, BadgeContext::Comment);
     }
 };

@@ -24,10 +24,6 @@ namespace JLBadges {
     // TODO: replace with the badges returned by the JustLand GDPS for the account.
     std::vector<BadgeDef const*> badgesForUser(int accountID, std::string const& username);
 
-    // Uniform on-screen size for every badge, per context.
-    constexpr float kProfileBadgeSize = 30.0f;
-    constexpr float kCommentBadgeSize = 20.0f;
-
     // Builds a badge sprite at its native size; the row scales all badges the same way.
     cocos2d::CCSprite* createBadgeSprite(BadgeDef const& def);
 

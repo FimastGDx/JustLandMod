@@ -10,24 +10,34 @@ using namespace geode::prelude;
 #endif
 
 namespace {
-    constexpr float kItemGap = 2.f;
     constexpr float kTooltipTextScale = 0.45f;
     constexpr float kTooltipPadX = 7.f;
     constexpr float kTooltipPadY = 4.f;
     constexpr float kTooltipGap = 4.f;
     constexpr float kClickTooltipSeconds = 2.5f;
+    constexpr float kBadgeImageSize = 64.f;
 
     float worldScale(cocos2d::CCNode* node) {
         float scale = 1.f;
         for (auto* current = node; current; current = current->getParent()) scale *= current->getScale();
         return scale;
     }
+
+    std::vector<JLBadges::BadgeRow*>& liveRows() {
+        // Intentionally leaked: rows may be destroyed during static deinitialization.
+        static auto* rows = new std::vector<JLBadges::BadgeRow*>();
+        return *rows;
+    }
 }
 
 namespace JLBadges {
-    BadgeRow* BadgeRow::create(std::vector<BadgeDef const*> const& badges, CCNode* overlay, float badgeSize) {
+    BadgeRow* BadgeRow::create(
+        std::vector<BadgeDef const*> const& badges,
+        CCNode* overlay,
+        BadgeContext context
+    ) {
         auto* row = new BadgeRow();
-        if (row && row->init(badges, overlay, badgeSize)) {
+        if (row && row->init(badges, overlay, context)) {
             row->autorelease();
             return row;
         }
@@ -35,7 +45,12 @@ namespace JLBadges {
         return nullptr;
     }
 
-    bool BadgeRow::init(std::vector<BadgeDef const*> const& badges, CCNode* overlay, float badgeSize) {
+    BadgeRow::~BadgeRow() {
+        auto& rows = liveRows();
+        rows.erase(std::remove(rows.begin(), rows.end(), this), rows.end());
+    }
+
+    bool BadgeRow::init(std::vector<BadgeDef const*> const& badges, CCNode* overlay, BadgeContext context) {
         if (!CCMenu::init()) return false;
         if (badges.empty() || !overlay) return false;
 
@@ -45,43 +60,96 @@ namespace JLBadges {
         this->setTouchEnabled(true);
 
         m_overlay = overlay;
+        m_context = context;
 
-        const float itemScale = badgeSize / 64.f; // all badge images are normalized to 64x64
-        float x = 0.f;
         for (auto const* def : badges) {
             auto* sprite = createBadgeSprite(*def);
             if (!sprite) continue;
-
-            // Put the scaled sprite inside a box of the final size and hand the box to the
-            // item: CCMenuItemSpriteExtra resets its own scale to 1 after a press, so scaling
-            // the item itself made badges grow and stay big after being tapped.
             sprite->setAnchorPoint({0.5f, 0.5f});
-            sprite->setScale(itemScale);
-            sprite->setPosition({badgeSize * 0.5f, badgeSize * 0.5f});
 
+            // The scaled sprite lives inside a box that the item sees as its normal image.
+            // CCMenuItemSpriteExtra resets its own scale to 1 after a press, so scaling the
+            // item itself made badges grow and stay big after being tapped.
             auto* holder = CCNode::create();
             if (!holder) continue;
-            holder->setContentSize({badgeSize, badgeSize});
+            holder->setContentSize({kBadgeImageSize, kBadgeImageSize});
             holder->addChild(sprite);
 
             auto* item = CCMenuItemSpriteExtra::create(holder, this, menu_selector(BadgeRow::onBadgeClicked));
             if (!item) continue;
-
             item->setAnchorPoint({0.5f, 0.5f});
-            item->setPosition({x + badgeSize * 0.5f, badgeSize * 0.5f});
             this->addChild(item);
 
             m_items.push_back(item);
+            m_sprites.push_back(sprite);
             m_badges.push_back(def);
-            x += badgeSize + kItemGap;
         }
 
         if (m_items.empty()) return false;
 
-        this->setContentSize({x - kItemGap, badgeSize});
-        this->setAnchorPoint({0.f, 0.5f});
+        liveRows().push_back(this);
+        this->applyLayout();
         this->schedule(schedule_selector(BadgeRow::updateHover), 0.f);
         return true;
+    }
+
+    void BadgeRow::setAnchorTarget(CCLabelBMFont* label, CCNode* host) {
+        m_label = label;
+        m_host = host;
+        this->applyPosition();
+    }
+
+    void BadgeRow::applyLayout() {
+        const auto& settings = badgeSettings();
+        const float badgeSize = m_context == BadgeContext::Profile ? settings.profileSize : settings.commentSize;
+        const float spacing = settings.spacing;
+
+        float x = 0.f;
+        for (std::size_t i = 0; i < m_items.size(); i++) {
+            auto* item = m_items[i];
+            auto* sprite = m_sprites[i];
+            if (!item || !sprite) continue;
+
+            if (auto* holder = item->getNormalImage()) {
+                holder->setContentSize({badgeSize, badgeSize});
+                holder->setAnchorPoint({0.5f, 0.5f});
+                holder->setPosition({badgeSize * 0.5f, badgeSize * 0.5f});
+            }
+            sprite->setScale(badgeSize / kBadgeImageSize);
+            sprite->setPosition({badgeSize * 0.5f, badgeSize * 0.5f});
+            item->setContentSize({badgeSize, badgeSize});
+            item->setPosition({x + badgeSize * 0.5f, badgeSize * 0.5f});
+            x += badgeSize + spacing;
+        }
+
+        this->setContentSize({std::max(0.f, x - spacing), badgeSize});
+        this->setAnchorPoint({0.f, 0.5f});
+
+        this->hideTooltip();
+        this->applyPosition();
+    }
+
+    void BadgeRow::applyPosition() {
+        if (!m_label || !m_host) return;
+        auto* labelParent = m_label->getParent();
+        if (!labelParent) return;
+
+        const auto& settings = badgeSettings();
+        const auto box = m_label->boundingBox(); // in the label parent's coordinates
+        auto world = labelParent->convertToWorldSpace({box.getMaxX() + settings.spacing, box.getMidY()});
+        world.x += settings.offsetX;
+        world.y += settings.offsetY;
+
+        this->setScale(worldScale(labelParent) / worldScale(m_host));
+        this->setPosition(m_host->convertToNodeSpace(world));
+    }
+
+    void BadgeRow::refreshAll() {
+        // Copy, in case a callback removes a row while refreshing.
+        const auto rows = liveRows();
+        for (auto* row : rows) {
+            if (row) row->applyLayout();
+        }
     }
 
     void BadgeRow::onBadgeClicked(CCObject* sender) {
@@ -192,17 +260,16 @@ namespace JLBadges {
         if (m_tooltip) m_tooltip->setVisible(false);
     }
 
-    void attachBadgesToUsername(
+    BadgeRow* attachBadgesToUsername(
         CCNode* overlay,
         CCLabelBMFont* usernameLabel,
         std::vector<BadgeDef const*> const& badges,
-        float badgeSize,
-        float gap
+        BadgeContext context
     ) {
-        if (!overlay || !usernameLabel || badges.empty()) return;
+        if (!overlay || !usernameLabel || badges.empty()) return nullptr;
 
         auto* labelParent = usernameLabel->getParent();
-        if (!labelParent) return;
+        if (!labelParent) return nullptr;
 
         // CCMenu only accepts CCMenuItems as children, so the row cannot live inside a menu.
         // It also should not live inside a menu item, otherwise the item's tint/callbacks
@@ -219,16 +286,12 @@ namespace JLBadges {
         if (auto* old = overlay->getChildByIDRecursive(kBadgeRowID)) old->removeFromParent();
         if (auto* old = overlay->getChildByIDRecursive(kBadgeTooltipID)) old->removeFromParent();
 
-        auto* row = BadgeRow::create(badges, overlay, badgeSize);
-        if (!row) return;
+        auto* row = BadgeRow::create(badges, overlay, context);
+        if (!row) return nullptr;
+
         row->setID(kBadgeRowID);
-
-        const auto box = usernameLabel->boundingBox(); // in the label's parent coordinates
-        const auto world = labelParent->convertToWorldSpace({box.getMaxX() + gap, box.getMidY()});
-
-        row->setPosition(host->convertToNodeSpace(world));
-        row->setScale(worldScale(labelParent) / worldScale(host));
-
         host->addChild(row, 50);
+        row->setAnchorTarget(usernameLabel, host);
+        return row;
     }
 }
