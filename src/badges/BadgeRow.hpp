@@ -19,7 +19,7 @@ namespace JLBadges {
         void hideTooltip();
 
         std::vector<BadgeDef const*> m_badges;
-        std::vector<cocos2d::CCMenuItemSpriteExtra*> m_items;
+        std::vector<CCMenuItemSpriteExtra*> m_items;
         cocos2d::CCNode* m_overlay = nullptr;
         cocos2d::CCNode* m_tooltip = nullptr;
         cocos2d::CCLabelBMFont* m_tooltipLabel = nullptr;
