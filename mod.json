@@ -7,7 +7,7 @@
 		"mac": "2.2091",
 		"ios": "2.2091"
 	},
-	"version": "v1.0.0-beta.43",
+	"version": "v1.0.0-beta.44",
 	"settings": {
 		"dev-mode": {
 			"name": "Enable dev mode",
@@ -19,13 +19,14 @@
 	"id": "fimastgd.justland",
 	"name": "JustLand",
 	"developers": [ "FimastGD" ],
-	"description": "JustLand GDPS Master Mod\nCredits: Original main levels config sources by lil2kki.\nCustom emotes API by 12345koip.",
+	"description": "JustLand GDPS Master Mod\nCredits: Original main levels config sources by lil2kki.\nCustom emotes API by 12345koip.\nBadges API by Jouca.",
 	"links": {
 		"homepage": "https://justland.fun"
 	},
 	"incompatibilities": {
 		"kx_.custom-emotes-api": ">=0.0.0",
-		"kx_.soggy-emotes": ">=0.0.0"
+		"kx_.soggy-emotes": ">=0.0.0",
+		"jouca.badgesapi": ">=0.0.0"
 	},
 	"tags": [ "gameplay", "music", "interface", "utility", "customization", "cheat" ]
 }

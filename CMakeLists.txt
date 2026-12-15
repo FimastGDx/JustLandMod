@@ -54,6 +54,14 @@ set(INTRO_ASSETS
     "soggy_sniff.png:EMOTE_SOGGY_SNIFF_PNG"
     "soggy_what.png:EMOTE_SOGGY_WHAT_PNG"
     "sog_heart.png:EMOTE_SOG_HEART_PNG"
+    "ownerBadge_04.png:BADGE_OWNER_PNG"
+    "devBadge_05.png:BADGE_DEV_PNG"
+    "ytBadge_06.png:BADGE_YT_PNG"
+    "verifiedBadge_07.png:BADGE_VERIFIED_PNG"
+    "levelRushBadge_08.png:BADGE_LEVEL_RUSH_PNG"
+    "creatorBadge_09.png:BADGE_CREATOR_PNG"
+    "earlyAccessBadge_10.png:BADGE_EARLY_ACCESS_PNG"
+    "supporterBadge_11.png:BADGE_SUPPORTER_PNG"
 )
 set(INTRO_HEADER_CONTENT "#pragma once\n")
 foreach(asset IN LISTS INTRO_ASSETS)
