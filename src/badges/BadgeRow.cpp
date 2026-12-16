@@ -23,6 +23,13 @@ namespace {
         return scale;
     }
 
+    bool attachedToScene(cocos2d::CCNode* node) {
+        for (auto* current = node; current; current = current->getParent()) {
+            if (typeinfo_cast<cocos2d::CCScene*>(current)) return true;
+        }
+        return false;
+    }
+
     std::vector<JLBadges::BadgeRow*>& liveRows() {
         // Intentionally leaked: rows may be destroyed during static deinitialization.
         static auto* rows = new std::vector<JLBadges::BadgeRow*>();
@@ -293,7 +300,7 @@ namespace JLBadges {
 
             auto stillSameUser = [&] {
                 if (badges.empty()) return false;
-                if (!overlay->getScene() || !usernameLabel->getScene()) return false;
+                if (!attachedToScene(overlay) || !attachedToScene(usernameLabel)) return false;
                 if (!usernameLabel->getParent()) return false;
                 auto const* label = usernameLabel->getString();
                 if (!label || labelText != label) return false;
