@@ -129,6 +129,13 @@ namespace {
                         this->commit(i, m_inputs[i]->getString());
                     }
                 });
+                // Keep the panel above the on-screen keyboard on phones.
+                input->setKeyboardOffsetCallback([this](float offset) {
+                    this->setPosition({0.f, offset});
+                });
+                input->setKeyboardHideCallback([this] {
+                    this->setPosition({0.f, 0.f});
+                });
                 panel->addChild(input);
                 m_inputs[i] = input;
             }
