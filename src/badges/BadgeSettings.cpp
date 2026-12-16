@@ -64,20 +64,4 @@ namespace JLBadges {
         s_settings = loaded;
         log::info("badges: layout {}", data);
     }
-
-    void saveBadgeSettings() {
-        const auto& s = s_settings;
-
-        std::ostringstream out;
-        out << s.profileSize << ' ' << s.commentSize << ' ' << s.badgeGap << ' '
-            << s.labelGap << ' ' << s.offsetX << ' ' << s.offsetY << '\n';
-
-        const auto dir = Mod::get()->getSaveDir();
-        const auto path = dir / "badge_layout.txt";
-
-        (void)file::createDirectoryAll(dir);
-        if (!file::writeString(path, out.str())) {
-            log::warn("badges: could not write layout to {}", path.string());
-        }
-    }
 }

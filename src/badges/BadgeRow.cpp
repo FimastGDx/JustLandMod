@@ -144,14 +144,6 @@ namespace JLBadges {
         this->setPosition(m_host->convertToNodeSpace(world));
     }
 
-    void BadgeRow::refreshAll() {
-        // Copy, in case a callback removes a row while refreshing.
-        const auto rows = liveRows();
-        for (auto* row : rows) {
-            if (row) row->applyLayout();
-        }
-    }
-
     void BadgeRow::onBadgeClicked(CCObject* sender) {
         const auto it = std::find(m_items.begin(), m_items.end(), sender);
         if (it == m_items.end()) return;

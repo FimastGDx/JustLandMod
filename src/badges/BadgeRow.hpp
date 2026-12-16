@@ -25,9 +25,6 @@ namespace JLBadges {
 
         void updateHover(float dt);
 
-        // Re-applies size and spacing from BadgeSettings to every live row.
-        static void refreshAll();
-
         // Anchors the row to the right of a username label inside a host node.
         void setAnchorTarget(cocos2d::CCLabelBMFont* label, cocos2d::CCNode* host);
 
