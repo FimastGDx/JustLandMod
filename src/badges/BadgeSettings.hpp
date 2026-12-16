@@ -8,7 +8,8 @@ namespace JLBadges {
     struct BadgeSettings final {
         float profileSize = 40.f;
         float commentSize = 26.f;
-        float spacing = 4.f;
+        float badgeGap = 1.f;
+        float labelGap = 3.f;
         float offsetX = 0.f;
         float offsetY = 0.f;
     };

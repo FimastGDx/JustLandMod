@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,21 +12,28 @@
 
 namespace JLBadges {
     struct BadgeDef final {
+        int id;
         std::string_view name;
         unsigned char const* imageData;
         std::size_t imageSize;
     };
 
-    // All badges shipped with the mod.
-    std::vector<BadgeDef const*> const& allBadges();
+    using BadgeList = std::vector<BadgeDef const*>;
+    using BadgeCallback = std::function<void(BadgeList const&)>;
 
-    // Badges to show for a user. This is currently a stable pseudo-random test
-    // selection, so every account gets a few badges to check how they render.
-    // TODO: replace with the badges returned by the JustLand GDPS for the account.
-    std::vector<BadgeDef const*> badgesForUser(int accountID, std::string const& username);
+    // Badges shipped with the mod. Ids 1-3 are the global moderation badges,
+    // ids 4 and up are the custom badges of this GDPS.
+    BadgeList const& allBadges();
+    BadgeDef const* badgeById(int id);
 
     // Builds a badge sprite at its native size; the row scales all badges the same way.
     cocos2d::CCSprite* createBadgeSprite(BadgeDef const& def);
+
+    // Asks the GDPS which badges the account has. The server gets a POST with
+    // `userName` and answers with a plain list of ids like `4:7:9`; `0` means no
+    // badges, `-1` means the server could not answer. Results are cached per user
+    // and the callback always runs on the main thread.
+    void fetchBadges(std::string const& username, BadgeCallback callback);
 
     inline constexpr char const* kBadgeRowID = "jl-badges-row";
     inline constexpr char const* kBadgeTooltipID = "jl-badge-tooltip";

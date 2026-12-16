@@ -14,7 +14,8 @@ namespace {
     enum Param {
         kProfileSize,
         kCommentSize,
-        kSpacing,
+        kBadgeGap,
+        kLabelGap,
         kOffsetX,
         kOffsetY,
         kParamCount,
@@ -24,7 +25,8 @@ namespace {
         switch (param) {
             case kProfileSize: return "Profile size";
             case kCommentSize: return "Comment size";
-            case kSpacing: return "Spacing";
+            case kBadgeGap: return "Badge gap";
+            case kLabelGap: return "Label gap";
             case kOffsetX: return "Offset X";
             case kOffsetY: return "Offset Y";
             default: return "";
@@ -36,29 +38,32 @@ namespace {
         switch (param) {
             case kProfileSize: return &settings.profileSize;
             case kCommentSize: return &settings.commentSize;
-            case kSpacing: return &settings.spacing;
+            case kBadgeGap: return &settings.badgeGap;
+            case kLabelGap: return &settings.labelGap;
             case kOffsetX: return &settings.offsetX;
             case kOffsetY: return &settings.offsetY;
             default: return nullptr;
         }
     }
 
-    float paramStep(Param param) {
-        return param == kProfileSize || param == kCommentSize ? 2.f : 1.f;
-    }
-
     void clampParam(Param param, float& value) {
         switch (param) {
-            case kProfileSize: value = std::clamp(value, 10.f, 96.f); break;
-            case kCommentSize: value = std::clamp(value, 8.f, 72.f); break;
-            case kSpacing: value = std::clamp(value, 0.f, 32.f); break;
+            case kProfileSize: value = std::clamp(value, 10.f, 120.f); break;
+            case kCommentSize: value = std::clamp(value, 8.f, 96.f); break;
+            case kBadgeGap: value = std::clamp(value, -16.f, 32.f); break;
+            case kLabelGap: value = std::clamp(value, -8.f, 32.f); break;
             case kOffsetX:
             case kOffsetY: value = std::clamp(value, -160.f, 160.f); break;
             default: break;
         }
     }
 
-    // Minimal always-on-top panel for tuning the badge layout without rebuilding the mod.
+    std::string formatValue(float value) {
+        return std::to_string(static_cast<int>(std::lround(value)));
+    }
+
+    // Minimal always-on-top panel for tuning the badge layout without rebuilding the
+    // mod: plain number inputs, applied when Enter is pressed or the field loses focus.
     class BadgeDebugLayer final : public cocos2d::CCLayer {
     public:
         static BadgeDebugLayer* create() {
@@ -78,7 +83,7 @@ namespace {
             this->setContentSize(winSize);
 
             constexpr float panelW = 250.f;
-            constexpr float rowH = 24.f;
+            constexpr float rowH = 26.f;
             constexpr float panelH = 20.f + rowH * kParamCount;
 
             auto* panel = CCNode::create();
@@ -99,13 +104,9 @@ namespace {
             title->setPosition({panelW * 0.5f, panelH - 12.f});
             panel->addChild(title);
 
-            auto* menu = CCMenu::create();
-            menu->setPosition({0.f, 0.f});
-            panel->addChild(menu);
-
             for (int i = 0; i < kParamCount; i++) {
                 const auto param = static_cast<Param>(i);
-                const float y = panelH - 34.f - rowH * i;
+                const float y = panelH - 36.f - rowH * i;
 
                 auto* name = CCLabelBMFont::create(paramName(param), "chatFont.fnt");
                 name->setAnchorPoint({0.f, 0.5f});
@@ -113,75 +114,63 @@ namespace {
                 name->setPosition({8.f, y});
                 panel->addChild(name);
 
-                auto* minus = ButtonSprite::create("-", "bigFont.fnt", "GJ_button_01.png", 0.5f);
-                auto* minusItem = CCMenuItemSpriteExtra::create(
-                    minus, this, menu_selector(BadgeDebugLayer::onStep)
-                );
-                minusItem->setTag(i * 2);
-                minusItem->setPosition({panelW - 92.f, y});
-                menu->addChild(minusItem);
-
-                auto* value = CCLabelBMFont::create("0", "bigFont.fnt");
-                value->setAnchorPoint({0.5f, 0.5f});
-                value->setScale(0.4f);
-                value->setPosition({panelW - 66.f, y});
-                panel->addChild(value);
-                m_values[i] = value;
-
-                auto* plus = ButtonSprite::create("+", "bigFont.fnt", "GJ_button_01.png", 0.5f);
-                auto* plusItem = CCMenuItemSpriteExtra::create(
-                    plus, this, menu_selector(BadgeDebugLayer::onStep)
-                );
-                plusItem->setTag(i * 2 + 1);
-                plusItem->setPosition({panelW - 20.f, y});
-                menu->addChild(plusItem);
+                auto* input = geode::TextInput::create({70.f, 22.f}, "0", "bigFont.fnt");
+                input->setFontScale(0.5f);
+                input->setMaxCharCount(6);
+                input->setCommonFilter(CommonFilter::Float);
+                input->setAlignment(Label::Alignment::Right);
+                input->setString(formatValue(*paramValue(param)), false);
+                input->setPosition({panelW - 45.f, y});
+                input->setEnterCallback([this, i](std::string const& value) {
+                    this->commit(i, value);
+                });
+                input->setFocusCallback([this, i](geode::TextInput::FocusState state) {
+                    if (state == geode::TextInput::FocusState::Unfocused) {
+                        this->commit(i, m_inputs[i]->getString());
+                    }
+                });
+                panel->addChild(input);
+                m_inputs[i] = input;
             }
 
-            this->refreshValues();
             return true;
         }
 
-        void onStep(cocos2d::CCObject* sender) {
-            const int tag = sender ? sender->getTag() : -1;
-            const int index = tag / 2;
-            if (tag < 0 || index >= kParamCount) return;
-
+    private:
+        void commit(int index, std::string const& text) {
             const auto param = static_cast<Param>(index);
             auto* value = paramValue(param);
             if (!value) return;
 
-            const bool increase = tag % 2 == 1;
-            *value += increase ? paramStep(param) : -paramStep(param);
-            clampParam(param, *value);
-
+            if (auto parsed = utils::numFromString<float>(text)) {
+                float next = parsed.unwrap();
+                clampParam(param, next);
+                *value = next;
+                JLBadges::saveBadgeSettings();
+                JLBadges::BadgeRow::refreshAll();
+            }
             this->refreshValues();
-            JLBadges::saveBadgeSettings();
-            JLBadges::BadgeRow::refreshAll();
         }
 
         void refreshValues() {
             for (int i = 0; i < kParamCount; i++) {
-                auto* label = m_values[i];
+                auto* input = m_inputs[i];
                 const auto* value = paramValue(static_cast<Param>(i));
-                if (!label || !value) continue;
-                label->setString(std::to_string(static_cast<int>(std::lround(*value))).c_str());
+                if (!input || !value) continue;
+                input->setString(formatValue(*value), false);
             }
         }
 
-    private:
-        std::array<cocos2d::CCLabelBMFont*, kParamCount> m_values {};
+        std::array<geode::TextInput*, kParamCount> m_inputs {};
     };
 }
 
 $on_game(Loaded) {
-    static bool installed = false;
-    if (installed) return;
-    installed = true;
-
     JLBadges::loadBadgeSettings();
 
     auto* overlay = OverlayManager::get();
     if (!overlay) return;
+    // The overlay is cleared when game textures unload, so re-add the panel then.
     if (overlay->getChildByID("jl-badge-debug")) return;
 
     auto* layer = BadgeDebugLayer::create();

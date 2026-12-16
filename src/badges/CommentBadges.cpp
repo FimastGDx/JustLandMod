@@ -28,14 +28,13 @@ class $modify(JLCommentCell, CommentCell) {
         if (!comment || !m_mainLayer || m_comment == nullptr) return;
         if (comment->m_userName.empty()) return;
 
-        // Cells are reused by the table view, so remove the badges of the previous comment.
+        // Cells are reused by the table view, so drop the badges of the previous comment.
         if (auto* old = m_mainLayer->getChildByIDRecursive(kBadgeRowID)) old->removeFromParent();
         if (auto* old = m_mainLayer->getChildByIDRecursive(kBadgeTooltipID)) old->removeFromParent();
 
         auto* label = findLabelWithText(m_mainLayer, comment->m_userName);
         if (!label) return;
 
-        const auto badges = badgesForUser(comment->m_accountID, comment->m_userName);
-        attachBadgesToUsername(m_mainLayer, label, badges, BadgeContext::Comment);
+        attachBadgesToUsername(m_mainLayer, label, comment->m_userName, BadgeContext::Comment);
     }
 };

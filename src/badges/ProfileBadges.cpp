@@ -11,8 +11,8 @@ class $modify(JLProfilePage, ProfilePage) {
         ProfilePage::loadPageFromUserInfo(score);
 
         if (!score || !m_usernameLabel || !m_mainLayer) return;
+        if (score->m_userName.empty()) return;
 
-        const auto badges = badgesForUser(score->m_accountID, score->m_userName);
-        attachBadgesToUsername(m_mainLayer, m_usernameLabel, badges, BadgeContext::Profile);
+        attachBadgesToUsername(m_mainLayer, m_usernameLabel, score->m_userName, BadgeContext::Profile);
     }
 };

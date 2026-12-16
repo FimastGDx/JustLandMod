@@ -52,12 +52,14 @@ namespace JLBadges {
         std::size_t m_shownIndex = static_cast<std::size_t>(-1);
     };
 
-    // Places a badge row right after a username label. A menu cannot host another
-    // menu, so the row is added to the nearest plain (non-menu) ancestor instead.
-    BadgeRow* attachBadgesToUsername(
+    // Places a badge row right after a username label, using the badges the GDPS
+    // reports for that account. A menu cannot host another menu, so the row is
+    // added to the nearest plain (non-menu) ancestor instead. The result arrives
+    // asynchronously; the row is only added if the label still shows that user.
+    void attachBadgesToUsername(
         cocos2d::CCNode* overlay,
         cocos2d::CCLabelBMFont* usernameLabel,
-        std::vector<BadgeDef const*> const& badges,
+        std::string const& username,
         BadgeContext context
     );
 }

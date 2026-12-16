@@ -102,7 +102,7 @@ namespace JLBadges {
     void BadgeRow::applyLayout() {
         const auto& settings = badgeSettings();
         const float badgeSize = m_context == BadgeContext::Profile ? settings.profileSize : settings.commentSize;
-        const float spacing = settings.spacing;
+        const float gap = settings.badgeGap;
 
         float x = 0.f;
         for (std::size_t i = 0; i < m_items.size(); i++) {
@@ -119,10 +119,10 @@ namespace JLBadges {
             sprite->setPosition({badgeSize * 0.5f, badgeSize * 0.5f});
             item->setContentSize({badgeSize, badgeSize});
             item->setPosition({x + badgeSize * 0.5f, badgeSize * 0.5f});
-            x += badgeSize + spacing;
+            x += badgeSize + gap;
         }
 
-        this->setContentSize({std::max(0.f, x - spacing), badgeSize});
+        this->setContentSize({std::max(0.f, x - gap), badgeSize});
         this->setAnchorPoint({0.f, 0.5f});
 
         this->hideTooltip();
@@ -136,7 +136,7 @@ namespace JLBadges {
 
         const auto& settings = badgeSettings();
         const auto box = m_label->boundingBox(); // in the label parent's coordinates
-        auto world = labelParent->convertToWorldSpace({box.getMaxX() + settings.spacing, box.getMidY()});
+        auto world = labelParent->convertToWorldSpace({box.getMaxX() + settings.labelGap, box.getMidY()});
         world.x += settings.offsetX;
         world.y += settings.offsetY;
 
@@ -260,38 +260,78 @@ namespace JLBadges {
         if (m_tooltip) m_tooltip->setVisible(false);
     }
 
-    BadgeRow* attachBadgesToUsername(
-        CCNode* overlay,
-        CCLabelBMFont* usernameLabel,
-        std::vector<BadgeDef const*> const& badges,
-        BadgeContext context
-    ) {
-        if (!overlay || !usernameLabel || badges.empty()) return nullptr;
-
-        auto* labelParent = usernameLabel->getParent();
-        if (!labelParent) return nullptr;
-
-        // CCMenu only accepts CCMenuItems as children, so the row cannot live inside a menu.
-        // It also should not live inside a menu item, otherwise the item's tint/callbacks
-        // would affect the badges. Host it on the first plain ancestor instead.
-        CCNode* host = nullptr;
-        for (auto* parent = labelParent; parent; parent = parent->getParent()) {
-            if (typeinfo_cast<CCMenu*>(parent) || typeinfo_cast<CCMenuItem*>(parent)) continue;
-            host = parent;
-            break;
-        }
-        if (!host) host = labelParent;
-
+    static void removeBadgesFrom(CCNode* overlay) {
+        if (!overlay) return;
         // The page and comment cells are reused, so drop the previous badges first.
         if (auto* old = overlay->getChildByIDRecursive(kBadgeRowID)) old->removeFromParent();
         if (auto* old = overlay->getChildByIDRecursive(kBadgeTooltipID)) old->removeFromParent();
+    }
 
-        auto* row = BadgeRow::create(badges, overlay, context);
-        if (!row) return nullptr;
+    void attachBadgesToUsername(
+        CCNode* overlay,
+        CCLabelBMFont* usernameLabel,
+        std::string const& username,
+        BadgeContext context
+    ) {
+        if (!overlay || !usernameLabel || username.empty()) return;
 
-        row->setID(kBadgeRowID);
-        host->addChild(row, 50);
-        row->setAnchorTarget(usernameLabel, host);
-        return row;
+        removeBadgesFrom(overlay);
+
+        // The response arrives later, so keep both nodes alive until then and only
+        // attach the row if this label still shows the same text it was given.
+        auto const* labelValue = usernameLabel->getString();
+        std::string labelText = labelValue ? labelValue : username;
+
+        overlay->retain();
+        usernameLabel->retain();
+
+        fetchBadges(username, [overlay, usernameLabel, labelText, context](BadgeList const& badges) {
+            auto releaseNodes = [&] {
+                overlay->release();
+                usernameLabel->release();
+            };
+
+            auto stillSameUser = [&] {
+                if (badges.empty()) return false;
+                if (!overlay->getScene() || !usernameLabel->getScene()) return false;
+                if (!usernameLabel->getParent()) return false;
+                auto const* label = usernameLabel->getString();
+                if (!label || labelText != label) return false;
+
+                // The label has to still belong to the page or cell we captured.
+                for (auto* node = static_cast<CCNode*>(usernameLabel); node; node = node->getParent()) {
+                    if (node == overlay) return true;
+                }
+                return false;
+            };
+
+            if (!stillSameUser()) {
+                releaseNodes();
+                return;
+            }
+
+            removeBadgesFrom(overlay);
+
+            // CCMenu only accepts CCMenuItems as children, so the row cannot live inside a
+            // menu. It also should not live inside a menu item, otherwise the item's
+            // tint/callbacks would affect the badges. Host it on the first plain ancestor.
+            auto* labelParent = usernameLabel->getParent();
+            CCNode* host = nullptr;
+            for (auto* parent = labelParent; parent; parent = parent->getParent()) {
+                if (typeinfo_cast<CCMenu*>(parent) || typeinfo_cast<CCMenuItem*>(parent)) continue;
+                host = parent;
+                break;
+            }
+            if (!host) host = labelParent;
+
+            auto* row = BadgeRow::create(badges, overlay, context);
+            if (row) {
+                row->setID(kBadgeRowID);
+                host->addChild(row, 50);
+                row->setAnchorTarget(usernameLabel, host);
+            }
+
+            releaseNodes();
+        });
     }
 }
