@@ -23,13 +23,6 @@ namespace {
         return scale;
     }
 
-    bool attachedToScene(cocos2d::CCNode* node) {
-        for (auto* current = node; current; current = current->getParent()) {
-            if (typeinfo_cast<cocos2d::CCScene*>(current)) return true;
-        }
-        return false;
-    }
-
     std::vector<JLBadges::BadgeRow*>& liveRows() {
         // Intentionally leaked: rows may be destroyed during static deinitialization.
         static auto* rows = new std::vector<JLBadges::BadgeRow*>();
@@ -173,6 +166,16 @@ namespace JLBadges {
             if (m_hideTimer <= 0.f) this->hideTooltip();
         }
 
+        // Pages and comment cells settle their layout after the row is built, so
+        // follow the label instead of trusting the position computed once.
+        if (m_label && m_host && m_label->getParent()) {
+            m_reanchorTimer -= dt;
+            if (m_reanchorTimer <= 0.f) {
+                m_reanchorTimer = 0.25f;
+                this->applyPosition();
+            }
+        }
+
 #ifdef JL_BADGES_HAS_HOVER
         if (!this->isRunning() || !this->isVisible()) return;
 
@@ -274,6 +277,19 @@ namespace JLBadges {
         if (auto* old = overlay->getChildByIDRecursive(kBadgeTooltipID)) old->removeFromParent();
     }
 
+    static BadgeRow* findRow(CCNode* overlay) {
+        if (!overlay) return nullptr;
+        return typeinfo_cast<BadgeRow*>(overlay->getChildByIDRecursive(kBadgeRowID));
+    }
+
+    static bool sameBadges(std::vector<BadgeDef const*> const& a, std::vector<BadgeDef const*> const& b) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); i++) {
+            if (!a[i] || !b[i] || a[i]->id != b[i]->id) return false;
+        }
+        return true;
+    }
+
     void attachBadgesToUsername(
         CCNode* overlay,
         CCLabelBMFont* usernameLabel,
@@ -282,7 +298,12 @@ namespace JLBadges {
     ) {
         if (!overlay || !usernameLabel || username.empty()) return;
 
-        removeBadgesFrom(overlay);
+        // A page or comment cell can be reused for another account; the badges of
+        // the previous one then have to go. A reload of the same account keeps its
+        // row, so the badges do not blink while the page refreshes itself.
+        if (auto* old = findRow(overlay); old && old->getUsername() != username) {
+            removeBadgesFrom(overlay);
+        }
 
         // The response arrives later, so keep both nodes alive until then and only
         // attach the row if this label still shows the same text it was given.
@@ -292,15 +313,16 @@ namespace JLBadges {
         overlay->retain();
         usernameLabel->retain();
 
-        fetchBadges(username, [overlay, usernameLabel, labelText, context](BadgeList const& badges) {
+        fetchBadges(username, [overlay, usernameLabel, username, labelText, context](BadgeList const& badges) {
             auto releaseNodes = [&] {
                 overlay->release();
                 usernameLabel->release();
             };
 
             auto stillSameUser = [&] {
-                if (badges.empty()) return false;
-                if (!attachedToScene(overlay) || !attachedToScene(usernameLabel)) return false;
+                // Detached cells are fine: the row is added to the overlay and shows
+                // up together with it. Only a label that moved on to another account
+                // (or that is gone) stops us.
                 if (!usernameLabel->getParent()) return false;
                 auto const* label = usernameLabel->getString();
                 if (!label || labelText != label) return false;
@@ -312,9 +334,23 @@ namespace JLBadges {
                 return false;
             };
 
-            if (!stillSameUser()) {
+            if (badges.empty() || !stillSameUser()) {
+                // The GDPS is the source of truth: drop the stale row of this user.
+                if (auto* old = findRow(overlay); old && old->getUsername() == username) {
+                    old->removeFromParent();
+                    if (auto* tooltip = overlay->getChildByIDRecursive(kBadgeTooltipID)) tooltip->removeFromParent();
+                }
                 releaseNodes();
                 return;
+            }
+
+            if (auto* existing = findRow(overlay); existing && existing->getUsername() == username) {
+                if (sameBadges(existing->getBadges(), badges)) {
+                    // Same badges: just re-anchor, so a refresh does not rebuild the row.
+                    if (auto* host = existing->getParent()) existing->setAnchorTarget(usernameLabel, host);
+                    releaseNodes();
+                    return;
+                }
             }
 
             removeBadgesFrom(overlay);
@@ -333,6 +369,7 @@ namespace JLBadges {
 
             auto* row = BadgeRow::create(badges, overlay, context);
             if (row) {
+                row->setUsername(username);
                 row->setID(kBadgeRowID);
                 host->addChild(row, 50);
                 row->setAnchorTarget(usernameLabel, host);

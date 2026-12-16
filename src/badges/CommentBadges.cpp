@@ -2,6 +2,7 @@
 #include <Geode/modify/CommentCell.hpp>
 
 #include "BadgeRow.hpp"
+#include "VanillaUI.hpp"
 
 using namespace geode::prelude;
 using namespace JLBadges;
@@ -26,14 +27,21 @@ class $modify(JLCommentCell, CommentCell) {
         CommentCell::loadFromComment(comment);
 
         if (!comment || !m_mainLayer || m_comment == nullptr) return;
+
+        // GD draws its own moderator badge next to the nickname; the GDPS list
+        // replaces it. Cells are reused, so this runs again for every comment.
+        hideVanillaBadges(m_mainLayer);
+
         if (comment->m_userName.empty()) return;
 
-        // Cells are reused by the table view, so drop the badges of the previous comment.
-        if (auto* old = m_mainLayer->getChildByIDRecursive(kBadgeRowID)) old->removeFromParent();
-        if (auto* old = m_mainLayer->getChildByIDRecursive(kBadgeTooltipID)) old->removeFromParent();
-
         auto* label = findLabelWithText(m_mainLayer, comment->m_userName);
-        if (!label) return;
+        if (!label) {
+            // No nickname for this comment (e.g. a system or deleted one): the
+            // badges left over from the previous user must not stay visible.
+            if (auto* old = m_mainLayer->getChildByIDRecursive(kBadgeRowID)) old->removeFromParent();
+            if (auto* old = m_mainLayer->getChildByIDRecursive(kBadgeTooltipID)) old->removeFromParent();
+            return;
+        }
 
         attachBadgesToUsername(m_mainLayer, label, comment->m_userName, BadgeContext::Comment);
     }

@@ -3,6 +3,8 @@
 #include "BadgeSettings.hpp"
 #include "Badges.hpp"
 #include <Geode/Geode.hpp>
+#include <string>
+#include <utility>
 
 namespace JLBadges {
     enum class BadgeContext {
@@ -29,6 +31,13 @@ namespace JLBadges {
         // Anchors the row to the right of a username label inside a host node.
         void setAnchorTarget(cocos2d::CCLabelBMFont* label, cocos2d::CCNode* host);
 
+        // The account this row was built for, used to tell a reused page or
+        // comment cell apart from a reload of the same user.
+        std::string const& getUsername() const { return m_username; }
+        void setUsername(std::string username) { m_username = std::move(username); }
+
+        std::vector<BadgeDef const*> const& getBadges() const { return m_badges; }
+
     private:
         bool init(std::vector<BadgeDef const*> const& badges, cocos2d::CCNode* overlay, BadgeContext context);
         void onBadgeClicked(cocos2d::CCObject* sender);
@@ -39,6 +48,7 @@ namespace JLBadges {
         void applyPosition();
 
         BadgeContext m_context = BadgeContext::Profile;
+        std::string m_username;
         std::vector<BadgeDef const*> m_badges;
         std::vector<CCMenuItemSpriteExtra*> m_items;
         std::vector<cocos2d::CCSprite*> m_sprites;
@@ -49,6 +59,7 @@ namespace JLBadges {
         cocos2d::CCLabelBMFont* m_tooltipLabel = nullptr;
         geode::NineSlice* m_tooltipBg = nullptr;
         float m_hideTimer = 0.f;
+        float m_reanchorTimer = 0.f;
         std::size_t m_shownIndex = static_cast<std::size_t>(-1);
     };
 
