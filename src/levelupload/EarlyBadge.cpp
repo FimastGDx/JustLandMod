@@ -4,12 +4,14 @@
 
 #include "EmbeddedImage.hpp"
 #include "EarlyAccess.hpp"
+#include "EarlyTagLayout.hpp"
 #include "IntroAssets.hpp"
 
 using namespace geode::prelude;
 
 namespace {
     constexpr char const* kEarlyBadgeID = "jl-early-level-badge";
+    constexpr float kTextScale = 0.4f;
 
     CCLabelBMFont* findLabelWithText(CCNode* root, std::string const& text) {
         if (!root || text.empty()) return nullptr;
@@ -60,6 +62,42 @@ namespace {
     }
 }
 
+namespace JLEarly {
+    // Draws the tag inside a level cell, using the layout tuned in game.
+    bool buildTag(cocos2d::CCNode* cell, std::string const& levelName) {
+        if (!cell) return false;
+
+        auto* label = findLabelWithText(cell, levelName);
+        if (!label || !label->getParent()) return false;
+
+        auto const& layout = tagLayout();
+        auto const width = layout.sizeX;
+        auto const height = layout.sizeY;
+
+        auto* holder = CCNode::create();
+        holder->setID(kEarlyBadgeID);
+        holder->setContentSize({width, height});
+        holder->setAnchorPoint({0.5f, 0.5f});
+
+        // Flat purple fill inside a thin light rim.
+        if (auto* rim = createPill(width + 2.5f, height + 2.5f, {186, 150, 226})) holder->addChild(rim, -2);
+        if (auto* fill = createPill(width, height, {104, 58, 158})) holder->addChild(fill, -1);
+
+        if (auto* text = CCLabelBMFont::create("Early", "bigFont.fnt")) {
+            text->setScale(kTextScale);
+            text->setColor({232, 176, 240});
+            text->setAnchorPoint({0.5f, 0.5f});
+            text->setPosition({0.f, 0.5f});
+            holder->addChild(text);
+        }
+
+        auto const box = label->boundingBox();
+        holder->setPosition({box.getMaxX() + layout.posX + width * 0.5f, box.getMidY() + layout.posY});
+        label->getParent()->addChild(holder, 50);
+        return true;
+    }
+}
+
 class $modify(JLListGameLevelManager, GameLevelManager) {
     // Lists are parsed here, so the early marker is read before the cells are
     // created; the server sends it only to viewers allowed to see the level.
@@ -77,37 +115,6 @@ class $modify(JLLevelCell, LevelCell) {
         if (!level) return;
         if (!JLEarly::isEarly(static_cast<int>(level->m_levelID))) return;
 
-        this->addEarlyBadge(level->m_levelName);
-    }
-
-    // Marks a level that is still inside its 24 hour early access window.
-    bool addEarlyBadge(std::string const& levelName) {
-        auto* label = findLabelWithText(this, levelName);
-        if (!label || !label->getParent()) return false;
-
-        auto* text = CCLabelBMFont::create("Early", "bigFont.fnt");
-        if (!text) return false;
-        text->setScale(0.4f);
-
-        const float width = text->getContentWidth() * text->getScale() + 15.f;
-        const float height = text->getContentHeight() * text->getScale() + 9.f;
-
-        auto* holder = CCNode::create();
-        holder->setID(kEarlyBadgeID);
-        holder->setContentSize({width, height});
-        holder->setAnchorPoint({0.5f, 0.5f});
-
-        // Geode index style: flat purple fill inside a thin light rim.
-        if (auto* rim = createPill(width + 2.5f, height + 2.5f, {186, 150, 226})) holder->addChild(rim, -2);
-        if (auto* fill = createPill(width, height, {124, 72, 180})) holder->addChild(fill, -1);
-
-        text->setAnchorPoint({0.5f, 0.5f});
-        text->setPosition({0.f, 0.5f});
-        holder->addChild(text);
-
-        auto const box = label->boundingBox();
-        holder->setPosition({box.getMaxX() + width * 0.5f + 4.f, box.getMidY()});
-        label->getParent()->addChild(holder, 50);
-        return true;
+        JLEarly::buildTag(this, level->m_levelName);
     }
 };
