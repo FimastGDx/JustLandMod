@@ -1,7 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/LevelCell.hpp>
-#include <Geode/ui/NineSlice.hpp>
 
 #include "EarlyAccess.hpp"
 
@@ -21,30 +20,6 @@ namespace {
             }
 
             if (auto* found = findLabelWithText(child, text)) return found;
-        }
-        return nullptr;
-    }
-
-    // Rounded rectangle for the badge background. The nine-slice frame differs
-    // between GD versions, so try the known ones in order.
-    NineSlice* createPill(float width, float height, cocos2d::ccColor3B color) {
-        constexpr char const* kFrames[] = {
-            "square02b_001.png",
-            "square02_001.png",
-            "GJ_square01.png",
-        };
-
-        for (auto const* frame : kFrames) {
-            auto* slice = NineSlice::createWithSpriteFrameName(frame);
-            if (!slice) continue;
-
-            // Default insets are a third of the texture, which makes the corners
-            // almost circular at this size; halving them keeps them tight.
-            slice->setScaleMultiplier(0.5f);
-            slice->setColor(color);
-            slice->setContentSize({width, height});
-            slice->setAnchorPoint({0.5f, 0.5f});
-            return slice;
         }
         return nullptr;
     }
@@ -71,33 +46,25 @@ class $modify(JLLevelCell, LevelCell) {
     }
 
     // Marks a level that is still inside its 24 hour early access window.
-    void addEarlyBadge(std::string const& levelName) {
+    bool addEarlyBadge(std::string const& levelName) {
         auto* label = findLabelWithText(this, levelName);
-        if (!label || !label->getParent()) return;
+        if (!label || !label->getParent()) return false;
 
         auto* parent = label->getParent();
         auto const box = label->boundingBox();
 
-        auto* text = CCLabelBMFont::create("Early", "bigFont.fnt");
-        if (!text) return;
-        text->setScale(0.35f);
+        // Geode index style tag: a flat tinted background with plain white text.
+        // GD's own button art gives the rounded shape and padding for free.
+        auto* pill = ButtonSprite::create("Early", 0, false, "bigFont.fnt", "GJ_button_01.png", 0.f, 0.4f);
+        if (!pill) return false;
 
-        const float width = text->getContentWidth() * text->getScale() + 13.f;
-        const float height = text->getContentHeight() * text->getScale() + 7.f;
+        pill->setID(kEarlyBadgeID);
+        if (pill->m_BGSprite) pill->m_BGSprite->setColor({140, 82, 190});
+        if (pill->m_label) pill->m_label->setColor({255, 255, 255});
+        pill->setAnchorPoint({0.5f, 0.5f});
+        pill->setPosition({box.getMaxX() + pill->getContentWidth() * 0.5f + 4.f, box.getMidY()});
 
-        auto* holder = CCNode::create();
-        holder->setID(kEarlyBadgeID);
-        holder->setContentSize({width, height});
-        holder->setPosition({box.getMaxX() + width * 0.5f + 4.f, box.getMidY()});
-
-        // Geode index style: a light rim around a flat purple fill, small radius.
-        if (auto* rim = createPill(width, height, {201, 165, 234})) holder->addChild(rim, -2);
-        if (auto* fill = createPill(width - 3.f, height - 3.f, {150, 90, 199})) holder->addChild(fill, -1);
-
-        text->setAnchorPoint({0.5f, 0.5f});
-        text->setPosition({0.f, 0.5f});
-        holder->addChild(text);
-
-        parent->addChild(holder, 50);
+        parent->addChild(pill, 50);
+        return true;
     }
 };
