@@ -60,6 +60,11 @@ namespace {
     void showError(std::string message) {
         (void)geode::createQuickPopup("Error", std::move(message), "OK", nullptr, nullptr);
     }
+
+    // Set when the player has picked a mode; consumed by the second pass through
+    // ShareLevelLayer::onShare, where the original call is made.
+    bool g_decisionReady = false;
+    bool g_earlyChosen = false;
 }
 
 class $modify(JLEditLevelLayer, EditLevelLayer) {
@@ -80,6 +85,19 @@ class $modify(JLShareLevelLayer, ShareLevelLayer) {
     }
 
     void onShare(CCObject* sender) {
+        // Second pass: the player already picked a mode. The original publish call
+        // has to happen right here, in the overridden function body, or Geode's
+        // codegen leaves it pointing at this hook (the popup would just reopen).
+        if (g_decisionReady) {
+            g_decisionReady = false;
+            const bool early = g_earlyChosen;
+            g_earlyChosen = false;
+            log::info("early: publishing level, early = {}", early);
+            JLEarly::setPendingEarlyUpload(early);
+            ShareLevelLayer::onShare(sender);
+            return;
+        }
+
         if (!m_level) {
             ShareLevelLayer::onShare(sender);
             return;
@@ -98,7 +116,30 @@ class $modify(JLShareLevelLayer, ShareLevelLayer) {
             "Upload Now",
             "Upload Early",
             [self](FLAlertLayer*, bool early) {
-                static_cast<JLShareLevelLayer*>(self.data())->publish(early);
+                auto* layer = static_cast<JLShareLevelLayer*>(self.data());
+                if (!layer || !layer->getParent()) return;
+
+                if (!early) {
+                    layer->decide(false);
+                    return;
+                }
+
+                JLEarly::requestRoleCheck(currentUsername(), [self](JLEarly::RoleCheck result) {
+                    auto* target = static_cast<JLShareLevelLayer*>(self.data());
+                    if (!target || !target->getParent()) return;
+
+                    switch (result) {
+                        case JLEarly::RoleCheck::Granted:
+                            target->decide(true);
+                            break;
+                        case JLEarly::RoleCheck::Denied:
+                            showError("Для загрузки с <cd>Early Access</c> нужна эта привилегия");
+                            break;
+                        default:
+                            showError("Не удалось проверить роли игрока. Попробуйте ещё раз");
+                            break;
+                    }
+                });
             },
             true,
             // Back / escape dismisses the popup without publishing anything.
@@ -106,38 +147,15 @@ class $modify(JLShareLevelLayer, ShareLevelLayer) {
         );
     }
 
-    void publish(bool early) {
-        if (!this->getParent()) return;
+    void decide(bool early) {
+        g_earlyChosen = early;
+        g_decisionReady = true;
+        log::info("early: mode chosen, early = {}", early);
 
-        if (!early) {
-            ShareLevelLayer::onShare(nullptr);
-            return;
-        }
-
-        Ref<ShareLevelLayer> self = this;
-        JLEarly::requestRoleCheck(currentUsername(), [self](JLEarly::RoleCheck result) {
-            auto* layer = static_cast<JLShareLevelLayer*>(self.data());
-            if (!layer || !layer->getParent()) return;
-
-            switch (result) {
-                case JLEarly::RoleCheck::Granted:
-                    JLEarly::setPendingEarlyUpload(true);
-                    layer->publishNow();
-                    break;
-                case JLEarly::RoleCheck::Denied:
-                    showError("Для загрузки с <cd>Early Access</c> нужна эта привилегия");
-                    break;
-                default:
-                    showError("Не удалось проверить роли игрока. Попробуйте ещё раз");
-                    break;
-            }
-        });
-    }
-
-    // Kept separate so the original publish call stays inside the hook body.
-    void publishNow() {
-        if (!this->getParent()) return;
-        ShareLevelLayer::onShare(nullptr);
+        // Go back through the hook instead of publishing from here: only the hook
+        // body gets its ShareLevelLayer::onShare call redirected to the original.
+        auto hook = &JLShareLevelLayer::onShare;
+        (this->*hook)(nullptr);
     }
 };
 
