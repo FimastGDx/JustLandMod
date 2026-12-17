@@ -35,36 +35,14 @@ namespace {
         return nullptr;
     }
 
-    // The publish button still calls ShareLevelLayer::onShare; only its caption
-    // changes, so nobody can accidentally skip the early upload choice.
-    void relabelShareButton(ShareLevelLayer* layer) {
-        if (!layer || !layer->m_buttonMenu) return;
-
-        for (auto* child : CCArrayExt<CCNode*>(layer->m_buttonMenu->getChildren())) {
-            auto* item = typeinfo_cast<CCMenuItem*>(child);
-            if (!item) continue;
-
-            auto* sprite = findButtonSprite(item);
-            if (!sprite || !sprite->m_label) continue;
-
-            bool isShare = item->m_pfnSelector == menu_selector(ShareLevelLayer::onShare);
-            if (!isShare) {
-                // Fall back to the caption in case the selector differs.
-                auto const* text = sprite->m_label->getString();
-                isShare = text && toLower(text).find("share") != std::string::npos;
-            }
-            if (isShare) sprite->m_label->setString("Next");
-        }
-    }
-
     void showError(std::string message) {
         (void)geode::createQuickPopup("Error", std::move(message), "OK", nullptr, nullptr);
     }
 
-    // Set when the player has picked a mode; consumed by the second pass through
-    // ShareLevelLayer::onShare, where the original call is made.
-    bool g_decisionReady = false;
-    bool g_earlyChosen = false;
+    // The share button as the game created it. Publishing goes back through its
+    // original handler so other mods' ShareLevelLayer hooks keep working.
+    CCMenuItem* g_shareItem = nullptr;
+    cocos2d::SEL_MenuHandler g_originalShare = nullptr;
 }
 
 class $modify(JLEditLevelLayer, EditLevelLayer) {
@@ -80,26 +58,43 @@ class $modify(JLEditLevelLayer, EditLevelLayer) {
 class $modify(JLShareLevelLayer, ShareLevelLayer) {
     bool init(GJGameLevel* level) {
         if (!ShareLevelLayer::init(level)) return false;
-        relabelShareButton(this);
+        this->prepareShareButton();
         return true;
     }
 
-    void onShare(CCObject* sender) {
-        // Second pass: the player already picked a mode. The original publish call
-        // has to happen right here, in the overridden function body, or Geode's
-        // codegen leaves it pointing at this hook (the popup would just reopen).
-        if (g_decisionReady) {
-            g_decisionReady = false;
-            const bool early = g_earlyChosen;
-            g_earlyChosen = false;
-            log::info("early: publishing level, early = {}", early);
-            JLEarly::setPendingEarlyUpload(early);
-            ShareLevelLayer::onShare(sender);
+    // The publish button is renamed to "Next" and its click is routed here, so
+    // the upload only starts once the player picked a mode.
+    void prepareShareButton() {
+        if (!m_buttonMenu) return;
+
+        for (auto* child : CCArrayExt<CCNode*>(m_buttonMenu->getChildren())) {
+            auto* item = typeinfo_cast<CCMenuItem*>(child);
+            if (!item) continue;
+
+            auto* sprite = findButtonSprite(item);
+            if (!sprite || !sprite->m_label) continue;
+
+            bool isShare = item->m_pfnSelector == menu_selector(ShareLevelLayer::onShare);
+            if (!isShare) {
+                // Fall back to the caption in case the selector differs.
+                auto const* text = sprite->m_label->getString();
+                isShare = text && toLower(text).find("share") != std::string::npos;
+            }
+            if (!isShare) continue;
+
+            g_shareItem = item;
+            g_originalShare = item->m_pfnSelector;
+            sprite->m_label->setString("Next");
+            item->setTarget(this, menu_selector(JLShareLevelLayer::onNext));
             return;
         }
 
+        log::warn("early: share button not found, keeping the vanilla upload flow");
+    }
+
+    void onNext(CCObject*) {
         if (!m_level) {
-            ShareLevelLayer::onShare(sender);
+            this->publish(false);
             return;
         }
 
@@ -120,7 +115,7 @@ class $modify(JLShareLevelLayer, ShareLevelLayer) {
                 if (!layer || !layer->getParent()) return;
 
                 if (!early) {
-                    layer->decide(false);
+                    layer->publish(false);
                     return;
                 }
 
@@ -130,7 +125,7 @@ class $modify(JLShareLevelLayer, ShareLevelLayer) {
 
                     switch (result) {
                         case JLEarly::RoleCheck::Granted:
-                            target->decide(true);
+                            target->publish(true);
                             break;
                         case JLEarly::RoleCheck::Denied:
                             showError("Для загрузки с <cd>Early Access</c> нужна эта привилегия");
@@ -147,15 +142,22 @@ class $modify(JLShareLevelLayer, ShareLevelLayer) {
         );
     }
 
-    void decide(bool early) {
-        g_earlyChosen = early;
-        g_decisionReady = true;
-        log::info("early: mode chosen, early = {}", early);
+    void publish(bool early) {
+        if (!this->getParent()) return;
 
-        // Go back through the hook instead of publishing from here: only the hook
-        // body gets its ShareLevelLayer::onShare call redirected to the original.
-        auto hook = &JLShareLevelLayer::onShare;
-        (this->*hook)(nullptr);
+        JLEarly::setPendingEarlyUpload(early);
+        log::info("early: publishing level, early = {}", early);
+
+        // Call the handler the game itself put on the button instead of the base
+        // function: our mod must stay out of the ShareLevelLayer::onShare hook
+        // chain, otherwise the call lands back in this mod (the popup reopens).
+        if (g_shareItem && g_shareItem->getParent() == m_buttonMenu && g_originalShare != nullptr) {
+            auto handler = g_originalShare;
+            (this->*handler)(g_shareItem);
+            return;
+        }
+
+        ShareLevelLayer::onShare(nullptr);
     }
 };
 
