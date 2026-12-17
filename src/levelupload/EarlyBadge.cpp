@@ -2,7 +2,9 @@
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/LevelCell.hpp>
 
+#include "EmbeddedImage.hpp"
 #include "EarlyAccess.hpp"
+#include "IntroAssets.hpp"
 
 using namespace geode::prelude;
 
@@ -22,6 +24,39 @@ namespace {
             if (auto* found = findLabelWithText(child, text)) return found;
         }
         return nullptr;
+    }
+
+    // A white rounded rectangle, tinted per layer. GD's own button art is already
+    // shaded, which muddies any tint, so the badge carries its own flat texture.
+    CCTexture2D* pillTexture() {
+        static CCTexture2D* texture = []() -> CCTexture2D* {
+            auto* sprite = makeEmbeddedSprite(EARLY_PILL_PNG, sizeof(EARLY_PILL_PNG));
+            if (!sprite) return nullptr;
+
+            auto* tex = sprite->getTexture();
+            if (!tex) return nullptr;
+
+            tex->retain(); // lives as long as the process, like the badge textures
+            return tex;
+        }();
+        return texture;
+    }
+
+    CCSprite* createPill(float width, float height, cocos2d::ccColor3B color) {
+        auto* texture = pillTexture();
+        if (!texture) return nullptr;
+
+        auto* sprite = CCSprite::createWithTexture(texture);
+        if (!sprite) return nullptr;
+
+        auto const size = sprite->getContentSize();
+        if (size.width <= 0.f || size.height <= 0.f) return nullptr;
+
+        sprite->setScaleX(width / size.width);
+        sprite->setScaleY(height / size.height);
+        sprite->setColor(color);
+        sprite->setAnchorPoint({0.5f, 0.5f});
+        return sprite;
     }
 }
 
@@ -50,21 +85,29 @@ class $modify(JLLevelCell, LevelCell) {
         auto* label = findLabelWithText(this, levelName);
         if (!label || !label->getParent()) return false;
 
-        auto* parent = label->getParent();
+        auto* text = CCLabelBMFont::create("Early", "bigFont.fnt");
+        if (!text) return false;
+        text->setScale(0.4f);
+
+        const float width = text->getContentWidth() * text->getScale() + 15.f;
+        const float height = text->getContentHeight() * text->getScale() + 9.f;
+
+        auto* holder = CCNode::create();
+        holder->setID(kEarlyBadgeID);
+        holder->setContentSize({width, height});
+        holder->setAnchorPoint({0.5f, 0.5f});
+
+        // Geode index style: flat purple fill inside a thin light rim.
+        if (auto* rim = createPill(width + 2.5f, height + 2.5f, {186, 150, 226})) holder->addChild(rim, -2);
+        if (auto* fill = createPill(width, height, {124, 72, 180})) holder->addChild(fill, -1);
+
+        text->setAnchorPoint({0.5f, 0.5f});
+        text->setPosition({0.f, 0.5f});
+        holder->addChild(text);
+
         auto const box = label->boundingBox();
-
-        // Geode index style tag: a flat tinted background with plain white text.
-        // GD's own button art gives the rounded shape and padding for free.
-        auto* pill = ButtonSprite::create("Early", 0, false, "bigFont.fnt", "GJ_button_01.png", 0.f, 0.4f);
-        if (!pill) return false;
-
-        pill->setID(kEarlyBadgeID);
-        if (pill->m_BGSprite) pill->m_BGSprite->setColor({140, 82, 190});
-        if (pill->m_label) pill->m_label->setColor({255, 255, 255});
-        pill->setAnchorPoint({0.5f, 0.5f});
-        pill->setPosition({box.getMaxX() + pill->getContentWidth() * 0.5f + 4.f, box.getMidY()});
-
-        parent->addChild(pill, 50);
+        holder->setPosition({box.getMaxX() + width * 0.5f + 4.f, box.getMidY()});
+        label->getParent()->addChild(holder, 50);
         return true;
     }
 };

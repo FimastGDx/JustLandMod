@@ -65,6 +65,7 @@ set(INTRO_ASSETS
     "creatorBadge_09.png:BADGE_CREATOR_PNG"
     "earlyAccessBadge_10.png:BADGE_EARLY_ACCESS_PNG"
     "supporterBadge_11.png:BADGE_SUPPORTER_PNG"
+    "earlyPill.png:EARLY_PILL_PNG"
 )
 set(INTRO_HEADER_CONTENT "#pragma once\n")
 foreach(asset IN LISTS INTRO_ASSETS)
