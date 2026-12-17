@@ -56,7 +56,6 @@ namespace JLBadges {
         cocos2d::CCLabelBMFont* m_tooltipLabel = nullptr;
         geode::NineSlice* m_tooltipBg = nullptr;
         float m_hideTimer = 0.f;
-        float m_reanchorTimer = 0.f;
         std::size_t m_shownIndex = static_cast<std::size_t>(-1);
     };
 

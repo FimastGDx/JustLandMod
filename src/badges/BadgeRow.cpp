@@ -159,13 +159,10 @@ namespace JLBadges {
         }
 
         // Pages and comment cells settle their layout after the row is built, so
-        // follow the label instead of trusting the position computed once.
+        // follow the label every frame instead of trusting the first position:
+        // otherwise the row sits at the old spot and snaps once it is refreshed.
         if (m_label && m_host && m_label->getParent()) {
-            m_reanchorTimer -= dt;
-            if (m_reanchorTimer <= 0.f) {
-                m_reanchorTimer = 0.25f;
-                this->applyPosition();
-            }
+            this->applyPosition();
         }
 
 #ifdef JL_BADGES_HAS_HOVER
