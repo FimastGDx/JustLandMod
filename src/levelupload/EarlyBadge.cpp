@@ -24,6 +24,30 @@ namespace {
         }
         return nullptr;
     }
+
+    // Rounded rectangle for the badge background. The nine-slice frame differs
+    // between GD versions, so try the known ones in order.
+    NineSlice* createPill(float width, float height, cocos2d::ccColor3B color) {
+        constexpr char const* kFrames[] = {
+            "square02b_001.png",
+            "square02_001.png",
+            "GJ_square01.png",
+        };
+
+        for (auto const* frame : kFrames) {
+            auto* slice = NineSlice::createWithSpriteFrameName(frame);
+            if (!slice) continue;
+
+            // Default insets are a third of the texture, which makes the corners
+            // almost circular at this size; halving them keeps them tight.
+            slice->setScaleMultiplier(0.5f);
+            slice->setColor(color);
+            slice->setContentSize({width, height});
+            slice->setAnchorPoint({0.5f, 0.5f});
+            return slice;
+        }
+        return nullptr;
+    }
 }
 
 class $modify(JLListGameLevelManager, GameLevelManager) {
@@ -56,27 +80,22 @@ class $modify(JLLevelCell, LevelCell) {
 
         auto* text = CCLabelBMFont::create("Early", "bigFont.fnt");
         if (!text) return;
-        text->setScale(0.3f);
+        text->setScale(0.35f);
 
-        const float width = text->getContentWidth() * text->getScale() + 10.f;
-        const float height = text->getContentHeight() * text->getScale() + 4.f;
+        const float width = text->getContentWidth() * text->getScale() + 13.f;
+        const float height = text->getContentHeight() * text->getScale() + 7.f;
 
         auto* holder = CCNode::create();
         holder->setID(kEarlyBadgeID);
         holder->setContentSize({width, height});
         holder->setPosition({box.getMaxX() + width * 0.5f + 4.f, box.getMidY()});
 
-        auto* bg = NineSlice::create("square02b_001.png");
-        if (bg) {
-            bg->setColor({140, 80, 210});
-            bg->setOpacity(235);
-            bg->setContentSize({width, height});
-            bg->setAnchorPoint({0.5f, 0.5f});
-            holder->addChild(bg, -1);
-        }
+        // Geode index style: a light rim around a flat purple fill, small radius.
+        if (auto* rim = createPill(width, height, {201, 165, 234})) holder->addChild(rim, -2);
+        if (auto* fill = createPill(width - 3.f, height - 3.f, {150, 90, 199})) holder->addChild(fill, -1);
 
         text->setAnchorPoint({0.5f, 0.5f});
-        text->setPosition({0.f, 1.f});
+        text->setPosition({0.f, 0.5f});
         holder->addChild(text);
 
         parent->addChild(holder, 50);
