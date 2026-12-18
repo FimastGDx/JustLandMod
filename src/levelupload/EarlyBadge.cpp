@@ -1,10 +1,14 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GameLevelManager.hpp>
 #include <Geode/modify/LevelCell.hpp>
+#include <Geode/utils/file.hpp>
+
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include "EmbeddedImage.hpp"
 #include "EarlyAccess.hpp"
-#include "EarlyTagLayout.hpp"
 #include "IntroAssets.hpp"
 
 using namespace geode::prelude;
@@ -12,6 +16,43 @@ using namespace geode::prelude;
 namespace {
     constexpr char const* kEarlyBadgeID = "jl-early-level-badge";
     constexpr float kTextScale = 0.4f;
+
+    // Placement of the "Early" tag, measured relative to the level name label.
+    // These are the values that looked right in game; an early_layout.txt in the
+    // mod's save directory still overrides them.
+    struct TagLayout final {
+        float sizeX = 48.f; // pill width in points
+        float sizeY = 14.f; // pill height in points
+        float posX = 33.f;  // gap between the end of the name and the left edge of the pill
+        float posY = 5.f;   // vertical offset from the centre of the name
+    };
+
+    TagLayout& tagLayout() {
+        static TagLayout layout = [] {
+            auto loaded = TagLayout();
+
+            auto const path = Mod::get()->getSaveDir() / "early_layout.txt";
+            auto const data = file::readString(path).unwrapOr("");
+            if (data.empty()) return loaded;
+
+            std::istringstream in(data);
+            std::vector<float> values;
+            for (float value = 0.f; in >> value && values.size() < 4;) values.push_back(value);
+
+            if (values.size() != 4) {
+                log::warn("early tag: could not parse layout '{}'", data);
+                return loaded;
+            }
+
+            loaded.sizeX = values[0];
+            loaded.sizeY = values[1];
+            loaded.posX = values[2];
+            loaded.posY = values[3];
+            log::info("early tag: layout {}", data);
+            return loaded;
+        }();
+        return layout;
+    }
 
     CCLabelBMFont* findLabelWithText(CCNode* root, std::string const& text) {
         if (!root || text.empty()) return nullptr;
@@ -62,12 +103,29 @@ namespace {
     }
 }
 
-namespace JLEarly {
-    // Draws the tag inside a level cell, using the layout tuned in game.
-    bool buildTag(cocos2d::CCNode* cell, std::string const& levelName) {
-        if (!cell) return false;
+class $modify(JLListGameLevelManager, GameLevelManager) {
+    // Lists are parsed here, so the early marker is read before the cells are
+    // created; the server sends it only to viewers allowed to see the level.
+    void onGetOnlineLevelsCompleted(std::string response, std::string tag) {
+        JLEarly::scanLevelList(response);
+        GameLevelManager::onGetOnlineLevelsCompleted(std::move(response), std::move(tag));
+    }
+};
 
-        auto* label = findLabelWithText(cell, levelName);
+class $modify(JLLevelCell, LevelCell) {
+    void loadFromLevel(GJGameLevel* level) {
+        LevelCell::loadFromLevel(level);
+
+        if (auto* old = this->getChildByIDRecursive(kEarlyBadgeID)) old->removeFromParent();
+        if (!level) return;
+        if (!JLEarly::isEarly(static_cast<int>(level->m_levelID))) return;
+
+        this->addEarlyBadge(level->m_levelName);
+    }
+
+    // Marks a level that is still inside its 24 hour early access window.
+    bool addEarlyBadge(std::string const& levelName) {
+        auto* label = findLabelWithText(this, levelName);
         if (!label || !label->getParent()) return false;
 
         auto const& layout = tagLayout();
@@ -95,26 +153,5 @@ namespace JLEarly {
         holder->setPosition({box.getMaxX() + layout.posX + width * 0.5f, box.getMidY() + layout.posY});
         label->getParent()->addChild(holder, 50);
         return true;
-    }
-}
-
-class $modify(JLListGameLevelManager, GameLevelManager) {
-    // Lists are parsed here, so the early marker is read before the cells are
-    // created; the server sends it only to viewers allowed to see the level.
-    void onGetOnlineLevelsCompleted(std::string response, std::string tag) {
-        JLEarly::scanLevelList(response);
-        GameLevelManager::onGetOnlineLevelsCompleted(std::move(response), std::move(tag));
-    }
-};
-
-class $modify(JLLevelCell, LevelCell) {
-    void loadFromLevel(GJGameLevel* level) {
-        LevelCell::loadFromLevel(level);
-
-        if (auto* old = this->getChildByIDRecursive(kEarlyBadgeID)) old->removeFromParent();
-        if (!level) return;
-        if (!JLEarly::isEarly(static_cast<int>(level->m_levelID))) return;
-
-        JLEarly::buildTag(this, level->m_levelName);
     }
 };
